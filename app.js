@@ -693,7 +693,7 @@
       summaryEl.classList.remove('hidden');
       const pct = Math.round((score / items.length) * 100);
       document.getElementById('mcq-summary-title').textContent = `選擇題測驗完成！答對 ${score} / ${items.length} 題（${pct}%）`;
-      document.getElementById('mcq-summary-desc').textContent = '已依據作答結果更新艾賓浩斯遺忘曲線排程。';
+      document.getElementById('mcq-summary-desc').textContent = '本次選擇題練習不影響遺忘曲線紀錄。';
       const retryBtn = document.getElementById('btn-mcq-retry-wrong');
       retryBtn.classList.toggle('hidden', state.mcq.wrongWords.length === 0);
       return;
@@ -707,6 +707,7 @@
     const dir = dirPref === 'mixed' ? (Math.random() < 0.5 ? 'en-to-zh' : 'zh-to-en') : dirPref;
     state.mcq.currentDir = dir;
     state.mcq.answered = false;
+    state.mcq.correctTapCount = 0;
 
     document.getElementById('mcq-progress-text').textContent = `第 ${index + 1} / ${items.length} 題`;
     document.getElementById('mcq-score-text').textContent = `答對 ${score} 題`;
@@ -740,7 +741,23 @@
         : opt.word;
 
       btn.innerHTML = `<span class="mcq-option-key">${keys[i]}</span><span>${escapeHtml(labelText)}</span>`;
-      btn.addEventListener('click', () => handleMcqAnswer(opt.id, current.id));
+      btn.addEventListener('click', () => {
+        if (!state.mcq.answered) {
+          handleMcqAnswer(opt.id, current.id);
+        } else if (opt.id === current.id) {
+          state.mcq.correctTapCount = (state.mcq.correctTapCount || 0) + 1;
+          if (state.mcq.correctTapCount >= 2) {
+            state.mcq.index++;
+            renderMcq();
+          }
+        }
+      });
+      btn.addEventListener('dblclick', () => {
+        if (state.mcq.answered && opt.id === current.id) {
+          state.mcq.index++;
+          renderMcq();
+        }
+      });
       optionsEl.appendChild(btn);
     });
 
@@ -751,30 +768,27 @@
   function handleMcqAnswer(chosenId, correctId) {
     if (state.mcq.answered) return;
     state.mcq.answered = true;
+    state.mcq.correctTapCount = 0;
 
     const isCorrect = chosenId === correctId;
-    const now = Date.now();
-    const idx = state.words.findIndex((w) => w.id === correctId);
-    let updatedWord = state.mcq.items[state.mcq.index];
-
-    if (idx !== -1) {
-      updatedWord = SRS.recordAnswer(state.words[idx], isCorrect, now);
-      state.words[idx] = updatedWord;
-      saveWords([updatedWord]);
-    }
+    const currentWord = state.mcq.items[state.mcq.index];
 
     if (isCorrect) {
       state.mcq.score++;
-    } else {
-      state.mcq.wrongWords.push(updatedWord);
+    } else if (currentWord) {
+      state.mcq.wrongWords.push(currentWord);
     }
 
     document.querySelectorAll('#mcq-options .mcq-option').forEach((btn) => {
-      btn.disabled = true;
       if (btn.dataset.id === correctId) {
         btn.classList.add('correct');
-      } else if (btn.dataset.id === chosenId && !isCorrect) {
-        btn.classList.add('wrong');
+        btn.disabled = false;
+        btn.style.cursor = 'pointer';
+      } else {
+        btn.disabled = true;
+        if (btn.dataset.id === chosenId && !isCorrect) {
+          btn.classList.add('wrong');
+        }
       }
     });
 
@@ -782,11 +796,13 @@
     fb.classList.remove('hidden');
     if (isCorrect) {
       fb.className = 'result-banner good';
-      fb.textContent = `✓ 答對了！下次複習：${SRS.formatRelativeDue(updatedWord, now)}`;
+      fb.textContent = '✓ 答對了！（點正確選項兩下可下一題）';
     } else {
       fb.className = 'result-banner warn';
-      const posTxt = updatedWord.pos ? `${updatedWord.pos} ` : '';
-      fb.textContent = `✗ 答錯了 — 正確答案：${updatedWord.word}（${posTxt}${updatedWord.meaning}）`;
+      const posTxt = currentWord && currentWord.pos ? `${currentWord.pos} ` : '';
+      const wordTxt = currentWord ? currentWord.word : '';
+      const meaningTxt = currentWord ? currentWord.meaning : '';
+      fb.textContent = `✗ 答錯了 — 正確答案：${wordTxt}（${posTxt}${meaningTxt}）（點正確選項兩下可下一題）`;
     }
 
     document.getElementById('mcq-score-text').textContent = `答對 ${state.mcq.score} 題`;
@@ -1020,23 +1036,25 @@
       const today = new Date(now).toISOString().slice(0, 10);
 
       let rowsHtml = '';
+      const tdEnStyle = 'border:1px solid #333;padding:2px 4px;width:13%;vertical-align:middle;word-break:break-word;';
+      const tdZhStyle = 'border:1px solid #333;padding:2px 4px;width:20.33%;vertical-align:middle;word-break:break-word;';
       for (let i = 0; i < sorted.length; i += 3) {
-        rowsHtml += '<tr>';
+        rowsHtml += '<tr style="break-inside:avoid;page-break-inside:avoid;">';
         for (let j = 0; j < 3; j++) {
           const item = sorted[i + j];
           if (item) {
             const zhText = item.pos ? `${item.pos} ${item.meaning}` : item.meaning;
-            rowsHtml += `<td class="col-en">${escapeHtml(item.word)}</td><td class="col-zh">${escapeHtml(zhText)}</td>`;
+            rowsHtml += `<td class="col-en" style="${tdEnStyle}">${escapeHtml(item.word)}</td><td class="col-zh" style="${tdZhStyle}">${escapeHtml(zhText)}</td>`;
           } else {
-            rowsHtml += '<td class="col-en"></td><td class="col-zh"></td>';
+            rowsHtml += `<td class="col-en" style="${tdEnStyle}"></td><td class="col-zh" style="${tdZhStyle}"></td>`;
           }
         }
         rowsHtml += '</tr>';
       }
 
       const tableHtml = `
-        <div class="pdf-grid-wrap">
-          <table class="pdf-grid-table">
+        <div class="pdf-grid-wrap" style="width:100%;background:#fff;color:#000;">
+          <table class="pdf-grid-table" style="width:100%;border-collapse:collapse;table-layout:fixed;font-size:8pt;line-height:1.3;color:#000;">
             <tbody>${rowsHtml}</tbody>
           </table>
         </div>
