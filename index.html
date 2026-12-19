@@ -26,6 +26,12 @@
           配對測驗
           <span class="nav-badge" id="nav-due-badge">0</span>
         </button>
+        <button class="nav-btn" data-tab="mcq" type="button">
+          選擇題測驗
+        </button>
+        <button class="nav-btn" data-tab="urgency" type="button">
+          急迫度精簡清單
+        </button>
         <button class="nav-btn" data-tab="import" type="button">
           AI 提示詞與匯入
         </button>
@@ -35,11 +41,21 @@
       </nav>
 
       <div class="header-actions">
+        <div id="auth-guest-box" class="auth-box">
+          <button class="btn btn-primary btn-sm" id="btn-google-signin" type="button">
+            Google 登入同步
+          </button>
+        </div>
+        <div id="auth-user-box" class="auth-box hidden">
+          <img id="auth-avatar" class="auth-avatar hidden" alt="" />
+          <span id="auth-name" class="auth-name"></span>
+          <button class="btn btn-ghost btn-sm" id="btn-google-signout" type="button">登出</button>
+        </div>
         <button class="btn btn-ghost btn-sm" id="btn-export-backup" type="button" title="匯出單字庫與學習紀錄 (JSON)">
-          匯出備份
+          匯出
         </button>
         <label class="btn btn-ghost btn-sm" for="input-import-backup" title="匯入備份檔 (JSON)">
-          還原備份
+          還原
         </label>
         <input type="file" id="input-import-backup" accept=".json" hidden />
       </div>
@@ -133,6 +149,108 @@
             </div>
             <div id="zh-pool" class="chip-pool" data-pool="zh"></div>
           </aside>
+        </div>
+      </section>
+
+      <!-- ==================== TAB: 選擇題測驗 ==================== -->
+      <section id="tab-mcq" class="tab-panel" aria-labelledby="mcq-heading">
+        <div class="quiz-toolbar card">
+          <div class="quiz-meta">
+            <h2 id="mcq-heading" class="section-title">選擇題測驗</h2>
+            <p class="muted-text" id="mcq-schedule-summary">由遺忘曲線排定本次題目</p>
+          </div>
+          <div class="quiz-controls">
+            <label class="inline-field">
+              <span>題型</span>
+              <select id="select-mcq-dir">
+                <option value="en-to-zh" selected>看英文選詞性＋中文</option>
+                <option value="zh-to-en">看詞性＋中文選英文</option>
+                <option value="mixed">混合題型</option>
+              </select>
+            </label>
+            <label class="inline-field">
+              <span>題數</span>
+              <select id="select-mcq-size">
+                <option value="5">5 題</option>
+                <option value="10" selected>10 題</option>
+                <option value="15">15 題</option>
+                <option value="20">20 題</option>
+              </select>
+            </label>
+            <label class="inline-field">
+              <span>模式</span>
+              <select id="select-mcq-mode">
+                <option value="srs" selected>遺忘曲線排程</option>
+                <option value="due_only">僅考到期複習</option>
+                <option value="weak">錯題加強</option>
+                <option value="random">全字庫隨機</option>
+              </select>
+            </label>
+            <button class="btn btn-secondary" id="btn-mcq-restart" type="button">重新出題</button>
+          </div>
+        </div>
+
+        <div id="mcq-empty-state" class="card empty-state hidden">
+          <h3>目前沒有可測驗的單字</h3>
+          <p>請先新增英文單字，或切換出題模式為「全字庫隨機」。</p>
+        </div>
+
+        <div id="mcq-stage" class="mcq-stage card panel-pad">
+          <div class="mcq-progress-row">
+            <span id="mcq-progress-text" class="muted-text">第 1 / 10 題</span>
+            <span id="mcq-score-text" class="pill">答對 0 題</span>
+          </div>
+          <div class="mcq-progress-track">
+            <div id="mcq-progress-bar" class="mcq-progress-fill" style="width: 0%"></div>
+          </div>
+
+          <div class="mcq-question-box">
+            <span id="mcq-q-direction" class="pos-tag">選出正確的詞性與中文</span>
+            <div id="mcq-q-prompt" class="mcq-prompt"></div>
+          </div>
+
+          <div id="mcq-options" class="mcq-options"></div>
+
+          <div id="mcq-feedback" class="result-banner hidden" role="status"></div>
+
+          <div class="mcq-footer">
+            <button class="btn btn-primary btn-lg hidden" id="btn-mcq-next" type="button">下一題</button>
+          </div>
+        </div>
+
+        <div id="mcq-summary" class="card empty-state hidden">
+          <h3 id="mcq-summary-title">測驗完成！</h3>
+          <p id="mcq-summary-desc"></p>
+          <div class="empty-actions">
+            <button class="btn btn-secondary hidden" id="btn-mcq-retry-wrong" type="button">只重練錯題</button>
+            <button class="btn btn-primary" id="btn-mcq-next-round" type="button">再測一輪（依遺忘曲線）</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB: 急迫度精簡清單 ==================== -->
+      <section id="tab-urgency" class="tab-panel" aria-labelledby="urgency-heading">
+        <div class="card panel-pad">
+          <div class="panel-head urgency-head">
+            <div>
+              <h2 id="urgency-heading" class="section-title">需複習程度排序清單</h2>
+              <p class="muted-text">由最急需複習到最熟練排序，僅顯示英文、詞性與中文。</p>
+            </div>
+            <span class="pill" id="urgency-total-count">0 筆</span>
+          </div>
+
+          <div class="table-wrap">
+            <table class="vocab-table urgency-table">
+              <thead>
+                <tr>
+                  <th>英文</th>
+                  <th>詞性</th>
+                  <th>中文</th>
+                </tr>
+              </thead>
+              <tbody id="urgency-table-body"></tbody>
+            </table>
+          </div>
         </div>
       </section>
 
@@ -317,5 +435,6 @@
   <script src="srs.js"></script>
   <script src="parser.js"></script>
   <script src="app.js"></script>
+  <script type="module" src="firebase-sync.js"></script>
 </body>
 </html>

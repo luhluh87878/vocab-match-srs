@@ -152,6 +152,30 @@
     return { selected, dueCount, newCount, fillerCount };
   }
 
+  // Higher score = more urgently needs review
+  function getUrgencyScore(item, now = Date.now()) {
+    if (!item.isNew && isDue(item, now)) {
+      // Overdue/due: 1000+ base, plus retention deficit and wrong penalty
+      const retention = getRetentionPercent(item, now);
+      const overdueHours = Math.max(0, (now - (item.nextReviewAt || now)) / (1000 * 60 * 60));
+      return 1000 + (100 - retention) * 3 + Math.min(500, overdueHours * 2) + (item.wrongCount || 0) * 15;
+    }
+    if (!item.isNew && item.level === 0) {
+      return 800 + (100 - getRetentionPercent(item, now)) + (item.wrongCount || 0) * 15;
+    }
+    if (item.isNew) {
+      return 600;
+    }
+    // Future scheduled: lower retention / sooner due = higher urgency
+    const retention = getRetentionPercent(item, now);
+    const hoursUntilDue = Math.max(0, ((item.nextReviewAt || now) - now) / (1000 * 60 * 60));
+    return Math.max(0, 500 - Math.min(400, hoursUntilDue) + (100 - retention));
+  }
+
+  function sortByUrgency(words, now = Date.now()) {
+    return words.slice().sort((a, b) => getUrgencyScore(b, now) - getUrgencyScore(a, now));
+  }
+
   global.SRS = {
     STAGES,
     createWordRecord,
@@ -160,6 +184,8 @@
     isWeak,
     recordAnswer,
     formatRelativeDue,
-    selectQuizWords
+    selectQuizWords,
+    getUrgencyScore,
+    sortByUrgency
   };
 })(window);

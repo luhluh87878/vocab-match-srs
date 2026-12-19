@@ -27,6 +27,15 @@
       checked: false,
       scheduleInfo: { dueCount: 0, newCount: 0, fillerCount: 0 }
     },
+    mcq: {
+      items: [],
+      index: 0,
+      score: 0,
+      answered: false,
+      wrongWords: [],
+      currentDir: 'en-to-zh',
+      scheduleInfo: { dueCount: 0, newCount: 0, fillerCount: 0 }
+    },
     reviewFilter: 'all',
     reviewSearch: ''
   };
@@ -48,12 +57,16 @@
     state.words = DEFAULT_SAMPLE_WORDS.map((item, idx) =>
       SRS.createWordRecord(item.word, item.pos, item.meaning, now + idx)
     );
-    saveWords();
+    saveWords(false);
   }
 
-  function saveWords() {
+  function saveWords(syncChangedWords = true) {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state.words));
     updateDueBadge();
+    if (syncChangedWords && window.FirebaseSync && window.FirebaseSync.getCurrentUser()) {
+      const list = Array.isArray(syncChangedWords) ? syncChangedWords : state.words;
+      window.FirebaseSync.syncWordsToCloud(list);
+    }
   }
 
   // ---------- Utilities ----------
@@ -91,6 +104,10 @@
     });
     if (tabName === 'review') {
       renderReviewTab();
+    } else if (tabName === 'urgency') {
+      renderUrgencyTab();
+    } else if (tabName === 'mcq' && !state.mcq.items.length) {
+      startMcqRound();
     }
   }
 
@@ -616,6 +633,190 @@
       .replace(/"/g, '&quot;');
   }
 
+  // ---------- MCQ Quiz ----------
+  function startMcqRound(customItems = null) {
+    const size = parseInt(document.getElementById('select-mcq-size').value, 10) || 10;
+    const mode = document.getElementById('select-mcq-mode').value;
+
+    let selected = [];
+    let info = { dueCount: 0, newCount: 0, fillerCount: 0 };
+
+    if (customItems && customItems.length > 0) {
+      selected = customItems.slice(0, size);
+      info.dueCount = selected.length;
+    } else {
+      const res = SRS.selectQuizWords(state.words, size, mode);
+      selected = res.selected;
+      info = { dueCount: res.dueCount, newCount: res.newCount, fillerCount: res.fillerCount };
+    }
+
+    state.mcq.items = selected;
+    state.mcq.index = 0;
+    state.mcq.score = 0;
+    state.mcq.answered = false;
+    state.mcq.wrongWords = [];
+    state.mcq.scheduleInfo = info;
+
+    renderMcq();
+  }
+
+  function renderMcq() {
+    const emptyEl = document.getElementById('mcq-empty-state');
+    const stageEl = document.getElementById('mcq-stage');
+    const summaryEl = document.getElementById('mcq-summary');
+    const summaryText = document.getElementById('mcq-schedule-summary');
+
+    const { items, index, score, scheduleInfo } = state.mcq;
+
+    if (!items.length) {
+      emptyEl.classList.remove('hidden');
+      stageEl.classList.add('hidden');
+      summaryEl.classList.add('hidden');
+      summaryText.textContent = '目前字庫中沒有符合條件的單字';
+      return;
+    }
+
+    emptyEl.classList.add('hidden');
+
+    const parts = [];
+    if (scheduleInfo.dueCount) parts.push(`到期複習 ${scheduleInfo.dueCount} 題`);
+    if (scheduleInfo.newCount) parts.push(`新單字 ${scheduleInfo.newCount} 題`);
+    if (scheduleInfo.fillerCount) parts.push(`加強練習 ${scheduleInfo.fillerCount} 題`);
+    summaryText.textContent = `本次共 ${items.length} 題（${parts.join(' ＋ ')}）`;
+
+    if (index >= items.length) {
+      stageEl.classList.add('hidden');
+      summaryEl.classList.remove('hidden');
+      const pct = Math.round((score / items.length) * 100);
+      document.getElementById('mcq-summary-title').textContent = `選擇題測驗完成！答對 ${score} / ${items.length} 題（${pct}%）`;
+      document.getElementById('mcq-summary-desc').textContent = '已依據作答結果更新艾賓浩斯遺忘曲線排程。';
+      const retryBtn = document.getElementById('btn-mcq-retry-wrong');
+      retryBtn.classList.toggle('hidden', state.mcq.wrongWords.length === 0);
+      return;
+    }
+
+    summaryEl.classList.add('hidden');
+    stageEl.classList.remove('hidden');
+
+    const current = items[index];
+    const dirPref = document.getElementById('select-mcq-dir').value;
+    const dir = dirPref === 'mixed' ? (Math.random() < 0.5 ? 'en-to-zh' : 'zh-to-en') : dirPref;
+    state.mcq.currentDir = dir;
+    state.mcq.answered = false;
+
+    document.getElementById('mcq-progress-text').textContent = `第 ${index + 1} / ${items.length} 題`;
+    document.getElementById('mcq-score-text').textContent = `答對 ${score} 題`;
+    document.getElementById('mcq-progress-bar').style.width = `${Math.round((index / items.length) * 100)}%`;
+
+    const dirEl = document.getElementById('mcq-q-direction');
+    const promptEl = document.getElementById('mcq-q-prompt');
+    if (dir === 'en-to-zh') {
+      dirEl.textContent = '看英文，選出正確的詞性與中文';
+      promptEl.textContent = current.word;
+    } else {
+      dirEl.textContent = '看詞性與中文，選出正確的英文單字';
+      promptEl.textContent = `${current.pos ? current.pos + ' ' : ''}${current.meaning}`;
+    }
+
+    // Build 4 options (1 correct + up to 3 distractors)
+    const distractors = shuffle(state.words.filter((w) => w.id !== current.id)).slice(0, 3);
+    const options = shuffle([current, ...distractors]);
+    const optionsEl = document.getElementById('mcq-options');
+    optionsEl.innerHTML = '';
+
+    const keys = ['A', 'B', 'C', 'D'];
+    options.forEach((opt, i) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mcq-option';
+      btn.dataset.id = opt.id;
+
+      const labelText = dir === 'en-to-zh'
+        ? `${opt.pos ? opt.pos + ' ' : ''}${opt.meaning}`
+        : opt.word;
+
+      btn.innerHTML = `<span class="mcq-option-key">${keys[i]}</span><span>${escapeHtml(labelText)}</span>`;
+      btn.addEventListener('click', () => handleMcqAnswer(opt.id, current.id));
+      optionsEl.appendChild(btn);
+    });
+
+    document.getElementById('mcq-feedback').classList.add('hidden');
+    document.getElementById('btn-mcq-next').classList.add('hidden');
+  }
+
+  function handleMcqAnswer(chosenId, correctId) {
+    if (state.mcq.answered) return;
+    state.mcq.answered = true;
+
+    const isCorrect = chosenId === correctId;
+    const now = Date.now();
+    const idx = state.words.findIndex((w) => w.id === correctId);
+    let updatedWord = state.mcq.items[state.mcq.index];
+
+    if (idx !== -1) {
+      updatedWord = SRS.recordAnswer(state.words[idx], isCorrect, now);
+      state.words[idx] = updatedWord;
+      saveWords([updatedWord]);
+    }
+
+    if (isCorrect) {
+      state.mcq.score++;
+    } else {
+      state.mcq.wrongWords.push(updatedWord);
+    }
+
+    document.querySelectorAll('#mcq-options .mcq-option').forEach((btn) => {
+      btn.disabled = true;
+      if (btn.dataset.id === correctId) {
+        btn.classList.add('correct');
+      } else if (btn.dataset.id === chosenId && !isCorrect) {
+        btn.classList.add('wrong');
+      }
+    });
+
+    const fb = document.getElementById('mcq-feedback');
+    fb.classList.remove('hidden');
+    if (isCorrect) {
+      fb.className = 'result-banner good';
+      fb.textContent = `✓ 答對了！下次複習：${SRS.formatRelativeDue(updatedWord, now)}`;
+    } else {
+      fb.className = 'result-banner warn';
+      const posTxt = updatedWord.pos ? `${updatedWord.pos} ` : '';
+      fb.textContent = `✗ 答錯了 — 正確答案：${updatedWord.word}（${posTxt}${updatedWord.meaning}）`;
+    }
+
+    document.getElementById('mcq-score-text').textContent = `答對 ${state.mcq.score} 題`;
+    const nextBtn = document.getElementById('btn-mcq-next');
+    nextBtn.textContent = state.mcq.index + 1 >= state.mcq.items.length ? '查看結果' : '下一題';
+    nextBtn.classList.remove('hidden');
+  }
+
+  // ---------- Urgency Minimalist List ----------
+  function renderUrgencyTab() {
+    const sorted = SRS.sortByUrgency(state.words, Date.now());
+    document.getElementById('urgency-total-count').textContent = `${sorted.length} 筆`;
+
+    const tbody = document.getElementById('urgency-table-body');
+    tbody.innerHTML = '';
+
+    if (!sorted.length) {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td colspan="3" style="text-align:center;color:var(--text-muted);padding:24px;">目前字庫中沒有單字</td>`;
+      tbody.appendChild(tr);
+      return;
+    }
+
+    sorted.forEach((w) => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td><strong>${escapeHtml(w.word)}</strong></td>
+        <td>${w.pos ? `<span class="pos-tag">${escapeHtml(w.pos)}</span>` : '—'}</td>
+        <td>${escapeHtml(w.meaning)}</td>
+      `;
+      tbody.appendChild(tr);
+    });
+  }
+
   // ---------- Event Bindings ----------
   function bindEvents() {
     // Navigation tabs
@@ -724,7 +925,10 @@
       const action = btn.dataset.action;
       if (action === 'delete') {
         state.words = state.words.filter((w) => w.id !== id);
-        saveWords();
+        saveWords(false);
+        if (window.FirebaseSync && window.FirebaseSync.getCurrentUser()) {
+          window.FirebaseSync.deleteWordFromCloud(id);
+        }
         renderReviewTab();
         startQuizRound();
         showToast('已刪除該單字');
@@ -735,9 +939,10 @@
             level: 0,
             isNew: true,
             lastReviewedAt: null,
-            nextReviewAt: Date.now()
+            nextReviewAt: Date.now(),
+            updatedAt: Date.now()
           });
-          saveWords();
+          saveWords([state.words[idx]]);
           renderReviewTab();
           showToast('已重設該單字記憶曲線');
         }
@@ -759,10 +964,44 @@
     document.getElementById('btn-clear-all-words').addEventListener('click', () => {
       if (!confirm('確定要清空整個單字庫與學習紀錄嗎？建議先匯出備份。')) return;
       state.words = [];
-      saveWords();
+      saveWords(false);
+      if (window.FirebaseSync && window.FirebaseSync.getCurrentUser()) {
+        window.FirebaseSync.clearAllWordsFromCloud();
+      }
       renderReviewTab();
       startQuizRound();
       showToast('已清空單字庫');
+    });
+
+    // Google Sign-In / Sign-Out
+    document.getElementById('btn-google-signin').addEventListener('click', async () => {
+      if (!window.FirebaseSync) return;
+      const res = await window.FirebaseSync.signInWithGoogle();
+      if (res && !res.ok && !res.redirected) {
+        showToast('Google 登入未完成：' + (res.error || '請確認彈出視窗未被封鎖'));
+      }
+    });
+
+    document.getElementById('btn-google-signout').addEventListener('click', async () => {
+      if (!window.FirebaseSync) return;
+      await window.FirebaseSync.signOutGoogle();
+      showToast('已登出 Google 帳號（目前為本機模式）');
+    });
+
+    // MCQ controls
+    document.getElementById('select-mcq-dir').addEventListener('change', () => startMcqRound());
+    document.getElementById('select-mcq-size').addEventListener('change', () => startMcqRound());
+    document.getElementById('select-mcq-mode').addEventListener('change', () => startMcqRound());
+    document.getElementById('btn-mcq-restart').addEventListener('click', () => startMcqRound());
+    document.getElementById('btn-mcq-next').addEventListener('click', () => {
+      state.mcq.index++;
+      renderMcq();
+    });
+    document.getElementById('btn-mcq-next-round').addEventListener('click', () => startMcqRound());
+    document.getElementById('btn-mcq-retry-wrong').addEventListener('click', () => {
+      if (state.mcq.wrongWords.length) {
+        startMcqRound(state.mcq.wrongWords);
+      }
     });
 
     // Backup export / import
@@ -798,6 +1037,42 @@
       reader.readAsText(file, 'UTF-8');
     });
   }
+
+  // ---------- Firebase Bridge ----------
+  window.VocabApp = {
+    getWords: () => state.words,
+    applyCloudWords: (cloudWords) => {
+      if (!Array.isArray(cloudWords)) return;
+      state.words = cloudWords;
+      saveWords(false);
+      startQuizRound();
+      if (state.activeTab === 'review') renderReviewTab();
+      if (state.activeTab === 'urgency') renderUrgencyTab();
+      if (state.activeTab === 'mcq') startMcqRound();
+    },
+    onAuthChanged: (user) => {
+      const guestBox = document.getElementById('auth-guest-box');
+      const userBox = document.getElementById('auth-user-box');
+      const avatarEl = document.getElementById('auth-avatar');
+      const nameEl = document.getElementById('auth-name');
+
+      if (user) {
+        guestBox.classList.add('hidden');
+        userBox.classList.remove('hidden');
+        nameEl.textContent = user.displayName || user.email || '已登入';
+        if (user.photoURL) {
+          avatarEl.src = user.photoURL;
+          avatarEl.classList.remove('hidden');
+        } else {
+          avatarEl.classList.add('hidden');
+        }
+        showToast(`已登入 Google：${user.displayName || user.email}`);
+      } else {
+        guestBox.classList.remove('hidden');
+        userBox.classList.add('hidden');
+      }
+    }
+  };
 
   // ---------- Init ----------
   loadWords();

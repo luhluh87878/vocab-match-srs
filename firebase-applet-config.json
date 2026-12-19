@@ -1,0 +1,11 @@
+{
+  "apiKey": "AIzaSyBaeaTVbfYQEvFmbXr6sq-sbKylmG_vonk",
+  "appId": "1:311205023622:web:7fca2afb2d952a9252a607",
+  "authDomain": "fundamental-sequence-cf6vf.firebaseapp.com",
+  "messagingSenderId": "311205023622",
+  "projectId": "fundamental-sequence-cf6vf",
+  "projectNumber": "311205023622",
+  "storageBucket": "fundamental-sequence-cf6vf.firebasestorage.app",
+  "version": "2",
+  "firestoreDatabaseId": "vocab-match-db"
+}
