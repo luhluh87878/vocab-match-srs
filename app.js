@@ -1072,7 +1072,169 @@
       }, 300);
     });
 
-    // Export high-DPI lossless PNG PDF (384+ DPI per page, sharp for printing and zooming on mobile & desktop)
+    let cachedCjkFontBytes = null;
+
+    async function loadCjkFontBytes() {
+      if (cachedCjkFontBytes) return cachedCjkFontBytes;
+      const fontUrl = 'https://cdn.jsdelivr.net/npm/@fontsource/noto-sans-tc@5.0.0/files/noto-sans-tc-chinese-traditional-400-normal.woff';
+      const res = await fetch(fontUrl);
+      if (!res.ok) throw new Error('Font fetch failed: ' + res.status);
+      cachedCjkFontBytes = await res.arrayBuffer();
+      return cachedCjkFontBytes;
+    }
+
+    function splitTextRuns(text) {
+      const runs = [];
+      const re = /([\u2E80-\u9FFF\uF900-\uFAFF\u3000-\u303F\uFF00-\uFFEF]+)/g;
+      let lastIndex = 0;
+      let match;
+      while ((match = re.exec(text)) !== null) {
+        if (match.index > lastIndex) {
+          runs.push({ text: text.slice(lastIndex, match.index), isCjk: false });
+        }
+        runs.push({ text: match[0], isCjk: true });
+        lastIndex = re.lastIndex;
+      }
+      if (lastIndex < text.length) {
+        runs.push({ text: text.slice(lastIndex), isCjk: false });
+      }
+      return runs;
+    }
+
+    function wrapTextLines(text, maxWidth, fontSize, cjkFont, latinFont) {
+      const lines = [];
+      let currentLine = [];
+      let currentWidth = 0;
+
+      for (const ch of String(text || '')) {
+        const isCjk = /[\u2E80-\u9FFF\uF900-\uFAFF\u3000-\u303F\uFF00-\uFFEF]/.test(ch);
+        const font = isCjk ? cjkFont : latinFont;
+        let chWidth = 0;
+        try {
+          chWidth = font.widthOfTextAtSize(ch, fontSize);
+        } catch (_) {
+          chWidth = fontSize * 0.6;
+        }
+        if (currentWidth + chWidth > maxWidth && currentLine.length > 0) {
+          lines.push(currentLine.join(''));
+          currentLine = [ch];
+          currentWidth = chWidth;
+        } else {
+          currentLine.push(ch);
+          currentWidth += chWidth;
+        }
+      }
+      if (currentLine.length > 0) {
+        lines.push(currentLine.join(''));
+      }
+      return lines.length ? lines : [''];
+    }
+
+    function drawMixedLine(page, lineText, x, y, fontSize, cjkFont, latinFont, color) {
+      let cursorX = x;
+      const runs = splitTextRuns(lineText);
+      for (const run of runs) {
+        const font = run.isCjk ? cjkFont : latinFont;
+        try {
+          page.drawText(run.text, { x: cursorX, y, size: fontSize, font, color });
+          cursorX += font.widthOfTextAtSize(run.text, fontSize);
+        } catch (_) {
+          // Skip any unsupported glyph gracefully
+        }
+      }
+    }
+
+    async function generateVectorPdfBytes(sorted) {
+      const { PDFDocument, StandardFonts, rgb } = window.PDFLib;
+      const pdfDoc = await PDFDocument.create();
+      pdfDoc.registerFontkit(window.fontkit);
+
+      const fontBytes = await loadCjkFontBytes();
+      const cjkFont = await pdfDoc.embedFont(fontBytes, { subset: true });
+      const latinFont = await pdfDoc.embedFont(StandardFonts.Helvetica);
+
+      // A4 Portrait in points (595.28 x 841.89)
+      const pageW = 595.28;
+      const pageH = 841.89;
+      const marginX = 20;
+      const marginY = 22;
+      const usableW = pageW - marginX * 2;
+      const groupW = usableW / 3;
+      const enW = groupW * 0.39;
+      const zhW = groupW * 0.61;
+      const fontSize = 7.5;
+      const lineHeight = 9.8;
+      const cellPadX = 3;
+      const cellPadY = 2.5;
+      const black = rgb(0, 0, 0);
+      const borderCol = rgb(0.15, 0.15, 0.15);
+
+      let page = pdfDoc.addPage([pageW, pageH]);
+      let cursorY = pageH - marginY;
+
+      for (let i = 0; i < sorted.length; i += 3) {
+        const rowItems = [sorted[i], sorted[i + 1], sorted[i + 2]];
+        const rowCells = rowItems.map((item) => {
+          if (!item) return { enLines: [''], zhLines: [''] };
+          const zhText = item.pos ? `${item.pos} ${item.meaning}` : item.meaning;
+          return {
+            enLines: wrapTextLines(item.word, enW - cellPadX * 2, fontSize, cjkFont, latinFont),
+            zhLines: wrapTextLines(zhText, zhW - cellPadX * 2, fontSize, cjkFont, latinFont)
+          };
+        });
+
+        const maxLines = Math.max(
+          ...rowCells.map((c) => Math.max(c.enLines.length, c.zhLines.length))
+        );
+        const rowH = maxLines * lineHeight + cellPadY * 2;
+
+        if (cursorY - rowH < marginY) {
+          page = pdfDoc.addPage([pageW, pageH]);
+          cursorY = pageH - marginY;
+        }
+
+        const rowBottomY = cursorY - rowH;
+
+        for (let g = 0; g < 3; g++) {
+          const groupX = marginX + g * groupW;
+          const cell = rowCells[g];
+
+          // Draw EN cell box + text
+          page.drawRectangle({
+            x: groupX,
+            y: rowBottomY,
+            width: enW,
+            height: rowH,
+            borderColor: borderCol,
+            borderWidth: 0.6
+          });
+          cell.enLines.forEach((line, idx) => {
+            const textY = cursorY - cellPadY - (idx + 0.82) * lineHeight;
+            drawMixedLine(page, line, groupX + cellPadX, textY, fontSize, cjkFont, latinFont, black);
+          });
+
+          // Draw ZH cell box + text
+          page.drawRectangle({
+            x: groupX + enW,
+            y: rowBottomY,
+            width: zhW,
+            height: rowH,
+            borderColor: borderCol,
+            borderWidth: 0.6
+          });
+          cell.zhLines.forEach((line, idx) => {
+            const textY = cursorY - cellPadY - (idx + 0.82) * lineHeight;
+            drawMixedLine(page, line, groupX + enW + cellPadX, textY, fontSize, cjkFont, latinFont, black);
+          });
+        }
+
+        cursorY -= rowH;
+      }
+
+      return await pdfDoc.save();
+    }
+
+    // Export 100% Vector PDF (zero blur at any zoom, works on mobile & desktop)
     document.getElementById('btn-export-backup').addEventListener('click', async () => {
       if (!state.words.length) {
         showToast('目前字庫中沒有單字可以匯出');
@@ -1084,60 +1246,23 @@
       const today = new Date(now).toISOString().slice(0, 10);
       document.getElementById('print-sheet').innerHTML = buildPdfTableHtml(sorted);
 
-      const JsPDF = window.jspdf && window.jspdf.jsPDF;
-      if (typeof window.html2canvas === 'function' && typeof JsPDF === 'function') {
-        showToast('正在產生高畫質列印用 PDF...');
-        const tempContainer = document.createElement('div');
-        tempContainer.style.position = 'fixed';
-        tempContainer.style.left = '0';
-        tempContainer.style.top = '0';
-        tempContainer.style.width = '760px';
-        tempContainer.style.zIndex = '0';
-        tempContainer.style.pointerEvents = 'none';
-        tempContainer.style.background = '#fff';
-        document.body.appendChild(tempContainer);
-
+      if (window.PDFLib && window.fontkit) {
+        showToast('正在產生向量 PDF（放大不失真）...');
         try {
-          const pdf = new JsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
-          const marginMm = 8;
-          const pageWidthMm = 210 - marginMm * 2;
-          const maxPageHeightMm = 297 - marginMm * 2;
-          const wordsPerPage = 135; // 45 rows x 3 pairs per A4 page
-
-          for (let offset = 0, pageIdx = 0; offset < sorted.length; offset += wordsPerPage, pageIdx++) {
-            const chunk = sorted.slice(offset, offset + wordsPerPage);
-            tempContainer.innerHTML = buildPdfTableHtml(chunk);
-            const targetEl = tempContainer.firstElementChild;
-
-            const canvas = await window.html2canvas(targetEl, {
-              scale: 4,
-              useCORS: true,
-              backgroundColor: '#ffffff',
-              logging: false
-            });
-
-            const imgData = canvas.toDataURL('image/png');
-            let imgHeightMm = (canvas.height * pageWidthMm) / canvas.width;
-            let imgWidthMm = pageWidthMm;
-            if (imgHeightMm > maxPageHeightMm) {
-              const ratio = maxPageHeightMm / imgHeightMm;
-              imgHeightMm = maxPageHeightMm;
-              imgWidthMm = pageWidthMm * ratio;
-            }
-
-            if (pageIdx > 0) pdf.addPage();
-            pdf.addImage(imgData, 'PNG', marginMm, marginMm, imgWidthMm, imgHeightMm, undefined, 'FAST');
-          }
-
-          pdf.save(`最需要複習單字表-${today}.pdf`);
-          showToast('已匯出高畫質 PDF 單字表！');
+          const pdfBytes = await generateVectorPdfBytes(sorted);
+          const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `最需要複習單字表-${today}.pdf`;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          setTimeout(() => URL.revokeObjectURL(url), 5000);
+          showToast('已匯出純向量 PDF 單字表！');
           return;
         } catch (err) {
-          console.warn('High-DPI PDF generation failed, falling back to print:', err);
-        } finally {
-          if (tempContainer.parentNode) {
-            tempContainer.parentNode.removeChild(tempContainer);
-          }
+          console.warn('Vector PDF generation failed, falling back to print:', err);
         }
       }
 
