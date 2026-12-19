@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VocabMatch SRS — 單字配對與遺忘曲線複習</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2318181b'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='%23ffffff' font-family='sans-serif' font-weight='700' font-size='26'%3EVM%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">VM</div>
+        <div>
+          <h1 class="brand-title">VocabMatch SRS</h1>
+          <p class="brand-subtitle">AI 抓詞 · 雙欄配對 · 遺忘曲線複習</p>
+        </div>
+      </div>
+
+      <nav class="main-nav" aria-label="主要功能選單">
+        <button class="nav-btn active" data-tab="quiz" type="button">
+          配對測驗
+          <span class="nav-badge" id="nav-due-badge">0</span>
+        </button>
+        <button class="nav-btn" data-tab="import" type="button">
+          AI 提示詞與匯入
+        </button>
+        <button class="nav-btn" data-tab="review" type="button">
+          遺忘曲線複習
+        </button>
+      </nav>
+
+      <div class="header-actions">
+        <button class="btn btn-ghost btn-sm" id="btn-export-backup" type="button" title="匯出單字庫與學習紀錄 (JSON)">
+          匯出備份
+        </button>
+        <label class="btn btn-ghost btn-sm" for="input-import-backup" title="匯入備份檔 (JSON)">
+          還原備份
+        </label>
+        <input type="file" id="input-import-backup" accept=".json" hidden />
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- ==================== TAB 1: 配對測驗 ==================== -->
+      <section id="tab-quiz" class="tab-panel active" aria-labelledby="quiz-heading">
+        <div class="quiz-toolbar card">
+          <div class="quiz-meta">
+            <h2 id="quiz-heading" class="section-title">雙欄單字配對</h2>
+            <p class="muted-text" id="quiz-schedule-summary">
+              由遺忘曲線排定本次題目
+            </p>
+          </div>
+          <div class="quiz-controls">
+            <label class="inline-field">
+              <span>每輪題數</span>
+              <select id="select-quiz-size">
+                <option value="4">4 題</option>
+                <option value="6" selected>6 題</option>
+                <option value="8">8 題</option>
+                <option value="10">10 題</option>
+              </select>
+            </label>
+            <label class="inline-field">
+              <span>出題模式</span>
+              <select id="select-quiz-mode">
+                <option value="srs" selected>遺忘曲線排程（優先到期與新詞）</option>
+                <option value="due_only">僅考到期複習</option>
+                <option value="weak">錯題加強</option>
+                <option value="random">全字庫隨機練習</option>
+              </select>
+            </label>
+            <button class="btn btn-secondary" id="btn-new-round" type="button">重新出題</button>
+          </div>
+        </div>
+
+        <div class="quiz-hint-bar">
+          <span>操作方式：<strong>拖曳</strong>或<strong>點擊</strong>卡片放進中間空白欄位。左欄放<strong>英文</strong>，右欄放<strong>詞性與中文</strong>，同一列左右配對正確就算答對！</span>
+          <button class="btn-link" id="btn-clear-slots" type="button">清空已填欄位</button>
+        </div>
+
+        <!-- 空白狀態提示 -->
+        <div id="quiz-empty-state" class="card empty-state hidden">
+          <h3 id="quiz-empty-title">目前沒有可測驗的單字</h3>
+          <p id="quiz-empty-desc">請先到「AI 提示詞與匯入」新增英文單字，或切換出題模式。</p>
+          <div class="empty-actions">
+            <button class="btn btn-primary" id="btn-go-import" type="button">前往匯入單字</button>
+            <button class="btn btn-secondary" id="btn-switch-random" type="button">改用全字庫練習</button>
+          </div>
+        </div>
+
+        <!-- 三欄配對主舞台：左(英文池) | 中(兩列空白欄位) | 右(詞性中文池) -->
+        <div id="quiz-arena" class="quiz-arena">
+          <aside class="pool-panel card" aria-label="英文單字池">
+            <div class="pool-header">
+              <h3>英文單字</h3>
+              <span class="pill" id="en-pool-count">0</span>
+            </div>
+            <div id="en-pool" class="chip-pool" data-pool="en"></div>
+          </aside>
+
+          <section class="slots-panel card" aria-label="中間配對空白欄位">
+            <div class="slots-header">
+              <div class="col-label">左欄：英文</div>
+              <div class="col-label">右欄：詞性 ＋ 中文</div>
+            </div>
+            <div id="pair-slots" class="pair-slots"></div>
+
+            <div class="slots-footer">
+              <div id="quiz-result-banner" class="result-banner hidden" role="status"></div>
+              <div class="submit-actions">
+                <button class="btn btn-primary btn-lg" id="btn-check-answers" type="button">
+                  送出批改
+                </button>
+                <button class="btn btn-secondary btn-lg hidden" id="btn-retry-wrong" type="button">
+                  只重練錯題
+                </button>
+                <button class="btn btn-primary btn-lg hidden" id="btn-next-round" type="button">
+                  下一輪（依遺忘曲線）
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <aside class="pool-panel card" aria-label="詞性與中文意思池">
+            <div class="pool-header">
+              <h3>詞性與中文</h3>
+              <span class="pill" id="zh-pool-count">0</span>
+            </div>
+            <div id="zh-pool" class="chip-pool" data-pool="zh"></div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 2: AI 提示詞與匯入 ==================== -->
+      <section id="tab-import" class="tab-panel" aria-labelledby="import-heading">
+        <div class="two-col-grid">
+          <!-- 左側：AI 提示詞產生器 -->
+          <div class="card panel-pad">
+            <div class="panel-head">
+              <div>
+                <h2 id="import-heading" class="section-title">1. 生成 AI 抓詞提示詞</h2>
+                <p class="muted-text">貼上英文文章或主題，一鍵產生格式規範提示詞給 ChatGPT / Claude / Gemini。</p>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="prompt-source-text">貼上英文文章、筆記或想整理的內容（選填）</label>
+              <textarea id="prompt-source-text" rows="5" placeholder="例如：貼上一段英文新聞、托福/多益閱讀文章，或輸入「請幫我整理 15 個商業英文高頻單字」..."></textarea>
+            </div>
+
+            <div class="form-row">
+              <label class="form-group">
+                <span>擷取數量上限</span>
+                <select id="prompt-word-limit">
+                  <option value="10">約 10 個</option>
+                  <option value="15" selected>約 15 個</option>
+                  <option value="20">約 20 個</option>
+                  <option value="30">約 30 個</option>
+                </select>
+              </label>
+              <label class="form-group">
+                <span>目標程度</span>
+                <select id="prompt-level">
+                  <option value="實用核心（高中／多益）" selected>實用核心（高中／多益）</option>
+                  <option value="進階學術（托福／雅思）">進階學術（托福／雅思）</option>
+                  <option value="日常會話與職場">日常會話與職場</option>
+                  <option value="不限程度，全部關鍵字">不限程度，全部關鍵字</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="prompt-output-wrap">
+              <div class="prompt-output-header">
+                <span>生成的 AI 提示詞（指定輸出格式：<code>英文 | 詞性 | 中文意思</code>）</span>
+                <button class="btn btn-primary btn-sm" id="btn-copy-prompt" type="button">複製提示詞</button>
+              </div>
+              <pre id="generated-prompt" class="prompt-box"></pre>
+            </div>
+          </div>
+
+          <!-- 右側：上傳與貼上匯入 -->
+          <div class="card panel-pad">
+            <div class="panel-head">
+              <div>
+                <h2 class="section-title">2. 上傳或貼上單字與意思</h2>
+                <p class="muted-text">支援貼上 AI 回傳結果，或上傳 <code>.txt</code> / <code>.csv</code> / <code>.json</code> 檔案。</p>
+              </div>
+            </div>
+
+            <div class="upload-dropzone" id="file-dropzone">
+              <input type="file" id="input-word-file" accept=".txt,.csv,.tsv,.json" hidden />
+              <p>拖曳檔案到此處，或 <label for="input-word-file" class="btn-link">選擇檔案上傳</label></p>
+              <small class="muted-text">支援格式：<code>英文 | 詞性 | 中文</code>、<code>英文 | 詞性. 中文</code>、Tab 分隔、CSV、JSON</small>
+            </div>
+
+            <div class="form-group">
+              <div class="label-row">
+                <label for="import-raw-text">貼上單字清單（每行一筆）</label>
+                <button class="btn-link" id="btn-fill-sample" type="button">填入格式範例</button>
+              </div>
+              <textarea id="import-raw-text" rows="6" placeholder="範例：&#10;resilient | adj. | 有彈性的、能迅速恢復的&#10;allocate | v. | 分配、撥出&#10;inevitable | adj. | 不可避免的"></textarea>
+            </div>
+
+            <div id="import-preview-box" class="import-preview hidden">
+              <div class="preview-header">
+                <strong id="preview-count-text">解析結果：0 筆</strong>
+                <span class="muted-text" id="preview-dup-text"></span>
+              </div>
+              <div id="import-preview-list" class="preview-list"></div>
+            </div>
+
+            <div class="import-actions">
+              <button class="btn btn-secondary" id="btn-preview-import" type="button">預覽解析</button>
+              <button class="btn btn-primary" id="btn-confirm-import" type="button">加入單字庫</button>
+            </div>
+
+            <hr class="divider" />
+
+            <!-- 手動單筆新增 -->
+            <details class="manual-add">
+              <summary>手動新增單筆單字</summary>
+              <form id="manual-add-form" class="manual-form">
+                <input type="text" id="manual-word" placeholder="英文單字 (如: pragmatic)" required />
+                <input type="text" id="manual-pos" placeholder="詞性 (如: adj.)" required />
+                <input type="text" id="manual-meaning" placeholder="中文意思 (如: 務實的)" required />
+                <button class="btn btn-primary" type="submit">新增</button>
+              </form>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 3: 遺忘曲線複習介面 ==================== -->
+      <section id="tab-review" class="tab-panel" aria-labelledby="review-heading">
+        <div class="stats-grid">
+          <div class="card stat-card">
+            <span class="stat-label">今日到期複習</span>
+            <strong class="stat-value text-amber" id="stat-due">0</strong>
+            <span class="stat-sub">建議優先配對</span>
+          </div>
+          <div class="card stat-card">
+            <span class="stat-label">字庫總單字數</span>
+            <strong class="stat-value" id="stat-total">0</strong>
+            <span class="stat-sub" id="stat-new-sub">含新單字 0 筆</span>
+          </div>
+          <div class="card stat-card">
+            <span class="stat-label">平均記憶保持率</span>
+            <strong class="stat-value text-blue" id="stat-retention">0%</strong>
+            <span class="stat-sub">依艾賓浩斯曲線估算</span>
+          </div>
+          <div class="card stat-card">
+            <span class="stat-label">已熟練單字 (Lv.4+)</span>
+            <strong class="stat-value text-green" id="stat-mastered">0</strong>
+            <span class="stat-sub">複習間隔 ≥ 15 天</span>
+          </div>
+        </div>
+
+        <!-- 遺忘曲線階段分佈與快速複習 -->
+        <div class="card panel-pad review-curve-card">
+          <div class="review-curve-head">
+            <div>
+              <h2 id="review-heading" class="section-title">艾賓浩斯遺忘曲線排程狀態</h2>
+              <p class="muted-text">答對自動推進記憶階段並拉長複習間隔；答錯將重置為即時加強（Lv.0）。</p>
+            </div>
+            <div class="review-quick-actions">
+              <button class="btn btn-primary" id="btn-review-due-now" type="button">立即複習到期單字</button>
+              <button class="btn btn-secondary" id="btn-review-weak-now" type="button">專攻錯題加強</button>
+            </div>
+          </div>
+          <div id="stage-bars" class="stage-bars"></div>
+        </div>
+
+        <!-- 單字庫管理與複習清單 -->
+        <div class="card panel-pad">
+          <div class="table-toolbar">
+            <div class="filter-pills" role="group" aria-label="篩選單字狀態">
+              <button class="filter-pill active" data-filter="all" type="button">全部</button>
+              <button class="filter-pill" data-filter="due" type="button">到期複習</button>
+              <button class="filter-pill" data-filter="weak" type="button">待加強</button>
+              <button class="filter-pill" data-filter="new" type="button">新單字</button>
+              <button class="filter-pill" data-filter="mastered" type="button">已熟練</button>
+            </div>
+            <div class="table-search-actions">
+              <input type="search" id="review-search" placeholder="搜尋英文、詞性或中文..." />
+              <button class="btn btn-ghost btn-sm text-danger" id="btn-clear-all-words" type="button">清空字庫</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="vocab-table">
+              <thead>
+                <tr>
+                  <th>英文單字</th>
+                  <th>詞性與中文</th>
+                  <th>記憶階段</th>
+                  <th>預估保持率</th>
+                  <th>對 / 錯</th>
+                  <th>下次複習</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="review-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  </div>
+
+  <script src="srs.js"></script>
+  <script src="parser.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

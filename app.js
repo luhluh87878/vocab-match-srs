@@ -1,0 +1,808 @@
+/* VocabMatch SRS Main Application */
+(function () {
+  'use strict';
+
+  const STORAGE_KEY = 'vocab_match_srs_words_v1';
+
+  const DEFAULT_SAMPLE_WORDS = [
+    { word: 'resilient', pos: 'adj.', meaning: '有彈性的、能迅速恢復的' },
+    { word: 'allocate', pos: 'v.', meaning: '分配、撥出' },
+    { word: 'inevitable', pos: 'adj.', meaning: '不可避免的' },
+    { word: 'pragmatic', pos: 'adj.', meaning: '務實的、實事求是的' },
+    { word: 'ambiguous', pos: 'adj.', meaning: '模稜兩可的、含糊的' },
+    { word: 'implement', pos: 'v.', meaning: '實施、執行' },
+    { word: 'consensus', pos: 'n.', meaning: '共識、一致意見' },
+    { word: 'mitigate', pos: 'v.', meaning: '減輕、緩和' }
+  ];
+
+  const state = {
+    words: [],
+    activeTab: 'quiz',
+    quiz: {
+      items: [],          // current round word objects
+      enPool: [],         // remaining English item IDs in left pool
+      zhPool: [],         // remaining ZH item IDs in right pool
+      slots: [],          // [{ enId: string|null, zhId: string|null }]
+      selected: null,     // { side: 'en'|'zh', id: string }
+      checked: false,
+      scheduleInfo: { dueCount: 0, newCount: 0, fillerCount: 0 }
+    },
+    reviewFilter: 'all',
+    reviewSearch: ''
+  };
+
+  // ---------- Persistence ----------
+  function loadWords() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          state.words = parsed;
+          return;
+        }
+      }
+    } catch (_) {}
+    // Seed initial demo words for first-time visitors
+    const now = Date.now();
+    state.words = DEFAULT_SAMPLE_WORDS.map((item, idx) =>
+      SRS.createWordRecord(item.word, item.pos, item.meaning, now + idx)
+    );
+    saveWords();
+  }
+
+  function saveWords() {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state.words));
+    updateDueBadge();
+  }
+
+  // ---------- Utilities ----------
+  function shuffle(arr) {
+    const copy = arr.slice();
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.remove('hidden');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
+  }
+
+  function updateDueBadge() {
+    const now = Date.now();
+    const dueCount = state.words.filter((w) => SRS.isDue(w, now) || w.isNew).length;
+    document.getElementById('nav-due-badge').textContent = dueCount;
+  }
+
+  function switchTab(tabName) {
+    state.activeTab = tabName;
+    document.querySelectorAll('.nav-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.tab === tabName);
+    });
+    document.querySelectorAll('.tab-panel').forEach((panel) => {
+      panel.classList.toggle('active', panel.id === 'tab-' + tabName);
+    });
+    if (tabName === 'review') {
+      renderReviewTab();
+    }
+  }
+
+  // ---------- Quiz Logic ----------
+  function startQuizRound(customItems = null) {
+    const size = parseInt(document.getElementById('select-quiz-size').value, 10) || 6;
+    const mode = document.getElementById('select-quiz-mode').value;
+
+    let selected = [];
+    let info = { dueCount: 0, newCount: 0, fillerCount: 0 };
+
+    if (customItems && customItems.length > 0) {
+      selected = customItems.slice(0, size);
+      info.dueCount = selected.length;
+    } else {
+      const res = SRS.selectQuizWords(state.words, size, mode);
+      selected = res.selected;
+      info = { dueCount: res.dueCount, newCount: res.newCount, fillerCount: res.fillerCount };
+    }
+
+    state.quiz.items = selected;
+    state.quiz.enPool = shuffle(selected.map((w) => w.id));
+    state.quiz.zhPool = shuffle(selected.map((w) => w.id));
+    state.quiz.slots = selected.map(() => ({ enId: null, zhId: null }));
+    state.quiz.selected = null;
+    state.quiz.checked = false;
+    state.quiz.scheduleInfo = info;
+
+    renderQuiz();
+  }
+
+  function getWordById(id) {
+    return state.words.find((w) => w.id === id) || state.quiz.items.find((w) => w.id === id);
+  }
+
+  function isPairMatch(enId, zhId) {
+    if (!enId || !zhId) return false;
+    if (enId === zhId) return true;
+    const left = getWordById(enId);
+    const right = getWordById(zhId);
+    if (!left || !right) return false;
+    // Also accept identical word or identical meaning in case of duplicate entries
+    return (
+      left.word.toLowerCase() === right.word.toLowerCase() &&
+      left.meaning === right.meaning
+    );
+  }
+
+  function placeCardInSlot(side, cardId, slotIndex) {
+    if (state.quiz.checked) return;
+    const slot = state.quiz.slots[slotIndex];
+    if (!slot) return;
+
+    const poolKey = side === 'en' ? 'enPool' : 'zhPool';
+    const slotKey = side === 'en' ? 'enId' : 'zhId';
+
+    // Remove card from pool or any previous slot
+    state.quiz[poolKey] = state.quiz[poolKey].filter((id) => id !== cardId);
+    state.quiz.slots.forEach((s) => {
+      if (s[slotKey] === cardId) s[slotKey] = null;
+    });
+
+    // If target slot already had a card, return it to pool
+    if (slot[slotKey]) {
+      state.quiz[poolKey].push(slot[slotKey]);
+    }
+
+    slot[slotKey] = cardId;
+    state.quiz.selected = null;
+    renderQuiz();
+  }
+
+  function returnSlotToPool(side, slotIndex) {
+    if (state.quiz.checked) return;
+    const slot = state.quiz.slots[slotIndex];
+    if (!slot) return;
+    const slotKey = side === 'en' ? 'enId' : 'zhId';
+    const poolKey = side === 'en' ? 'enPool' : 'zhPool';
+    if (slot[slotKey]) {
+      state.quiz[poolKey].push(slot[slotKey]);
+      slot[slotKey] = null;
+      state.quiz.selected = null;
+      renderQuiz();
+    }
+  }
+
+  function handleChipClick(side, cardId) {
+    if (state.quiz.checked) return;
+    // Toggle selection; if user clicks a chip, they can click any slot, OR auto-place if already selected
+    if (state.quiz.selected && state.quiz.selected.side === side && state.quiz.selected.id === cardId) {
+      // Second click on same chip: auto-place into first empty slot of that side!
+      const slotKey = side === 'en' ? 'enId' : 'zhId';
+      const emptyIdx = state.quiz.slots.findIndex((s) => !s[slotKey]);
+      if (emptyIdx !== -1) {
+        placeCardInSlot(side, cardId, emptyIdx);
+        return;
+      }
+      state.quiz.selected = null;
+    } else {
+      state.quiz.selected = { side, id: cardId };
+    }
+    renderQuiz();
+  }
+
+  function handleSlotClick(side, slotIndex) {
+    if (state.quiz.checked) return;
+    const slot = state.quiz.slots[slotIndex];
+    const slotKey = side === 'en' ? 'enId' : 'zhId';
+
+    if (state.quiz.selected && state.quiz.selected.side === side) {
+      placeCardInSlot(side, state.quiz.selected.id, slotIndex);
+      return;
+    }
+
+    // If no matching card selected and slot is filled, return card to pool
+    if (slot[slotKey]) {
+      returnSlotToPool(side, slotIndex);
+      return;
+    }
+
+    // Convenience: if slot is empty and nothing selected, do nothing or hint
+    showToast(side === 'en' ? '請先點選或拖曳一張「英文單字」卡片' : '請先點選或拖曳一張「詞性與中文」卡片');
+  }
+
+  function checkQuizAnswers() {
+    if (state.quiz.checked) return;
+    const incomplete = state.quiz.slots.some((s) => !s.enId || !s.zhId);
+    if (incomplete) {
+      showToast('請將所有左右空白欄位都配對填滿後再送出！');
+      return;
+    }
+
+    const now = Date.now();
+    let correctTotal = 0;
+    const wrongWords = [];
+
+    state.quiz.slots.forEach((slot) => {
+      const ok = isPairMatch(slot.enId, slot.zhId);
+      if (ok) correctTotal++;
+
+      const idx = state.words.findIndex((w) => w.id === slot.enId);
+      if (idx !== -1) {
+        state.words[idx] = SRS.recordAnswer(state.words[idx], ok, now);
+        if (!ok) wrongWords.push(state.words[idx]);
+      }
+    });
+
+    state.quiz.checked = true;
+    state.quiz.wrongWords = wrongWords;
+    saveWords();
+    renderQuiz(correctTotal);
+  }
+
+  function renderQuiz(checkedCorrectCount = null) {
+    const emptyEl = document.getElementById('quiz-empty-state');
+    const arenaEl = document.getElementById('quiz-arena');
+    const summaryEl = document.getElementById('quiz-schedule-summary');
+
+    const { items, enPool, zhPool, slots, selected, checked, scheduleInfo } = state.quiz;
+
+    if (!items.length) {
+      arenaEl.classList.add('hidden');
+      emptyEl.classList.remove('hidden');
+      summaryEl.textContent = '目前字庫中沒有符合條件的單字';
+      return;
+    }
+
+    arenaEl.classList.remove('hidden');
+    emptyEl.classList.add('hidden');
+
+    const parts = [];
+    if (scheduleInfo.dueCount) parts.push(`到期複習 ${scheduleInfo.dueCount} 題`);
+    if (scheduleInfo.newCount) parts.push(`新單字 ${scheduleInfo.newCount} 題`);
+    if (scheduleInfo.fillerCount) parts.push(`加強練習 ${scheduleInfo.fillerCount} 題`);
+    summaryEl.textContent = `本次共 ${items.length} 題（${parts.join(' ＋ ')}）`;
+
+    // Render left English pool
+    const enPoolEl = document.getElementById('en-pool');
+    enPoolEl.innerHTML = '';
+    document.getElementById('en-pool-count').textContent = enPool.length;
+    enPool.forEach((id) => {
+      const item = getWordById(id);
+      if (!item) return;
+      const chip = createChipElement('en', item, selected && selected.side === 'en' && selected.id === id);
+      enPoolEl.appendChild(chip);
+    });
+
+    // Render right ZH pool
+    const zhPoolEl = document.getElementById('zh-pool');
+    zhPoolEl.innerHTML = '';
+    document.getElementById('zh-pool-count').textContent = zhPool.length;
+    zhPool.forEach((id) => {
+      const item = getWordById(id);
+      if (!item) return;
+      const chip = createChipElement('zh', item, selected && selected.side === 'zh' && selected.id === id);
+      zhPoolEl.appendChild(chip);
+    });
+
+    // Render center 2-column blank slots
+    const slotsEl = document.getElementById('pair-slots');
+    slotsEl.innerHTML = '';
+    slots.forEach((slot, idx) => {
+      const row = document.createElement('div');
+      row.className = 'pair-row';
+
+      const enSlot = createSlotElement('en', slot.enId, idx);
+      const zhSlot = createSlotElement('zh', slot.zhId, idx);
+      row.appendChild(enSlot);
+      row.appendChild(zhSlot);
+
+      if (checked) {
+        const ok = isPairMatch(slot.enId, slot.zhId);
+        row.classList.add(ok ? 'row-correct' : 'row-wrong');
+        const leftWord = getWordById(slot.enId);
+        const fb = document.createElement('div');
+        fb.className = 'row-feedback ' + (ok ? 'ok' : 'err');
+        if (ok) {
+          fb.innerHTML = `<span>✓ 配對正確</span><span>下次複習：${SRS.formatRelativeDue(leftWord)}</span>`;
+        } else {
+          const posText = leftWord.pos ? `${leftWord.pos} ` : '';
+          fb.innerHTML = `<span>✗ 配對錯誤 — 「${leftWord.word}」正確為：${posText}${leftWord.meaning}</span>`;
+        }
+        row.appendChild(fb);
+      }
+
+      slotsEl.appendChild(row);
+    });
+
+    // Footer buttons & banner
+    const banner = document.getElementById('quiz-result-banner');
+    const btnCheck = document.getElementById('btn-check-answers');
+    const btnRetryWrong = document.getElementById('btn-retry-wrong');
+    const btnNext = document.getElementById('btn-next-round');
+
+    if (checked) {
+      const total = slots.length;
+      const score = checkedCorrectCount !== null
+        ? checkedCorrectCount
+        : slots.filter((s) => isPairMatch(s.enId, s.zhId)).length;
+      const pct = Math.round((score / total) * 100);
+      banner.textContent = `批改完成：答對 ${score} / ${total} 題（正確率 ${pct}%），已更新遺忘曲線排程！`;
+      banner.className = 'result-banner ' + (score === total ? 'good' : 'warn');
+      banner.classList.remove('hidden');
+
+      btnCheck.classList.add('hidden');
+      btnNext.classList.remove('hidden');
+      if (state.quiz.wrongWords && state.quiz.wrongWords.length > 0) {
+        btnRetryWrong.classList.remove('hidden');
+      } else {
+        btnRetryWrong.classList.add('hidden');
+      }
+    } else {
+      banner.classList.add('hidden');
+      btnCheck.classList.remove('hidden');
+      btnRetryWrong.classList.add('hidden');
+      btnNext.classList.add('hidden');
+    }
+  }
+
+  function createChipElement(side, item, isSelected) {
+    const chip = document.createElement('div');
+    chip.className = `word-chip ${side === 'en' ? 'en-chip' : 'zh-chip'}${isSelected ? ' selected' : ''}`;
+    chip.draggable = !state.quiz.checked;
+    chip.dataset.side = side;
+    chip.dataset.id = item.id;
+
+    if (side === 'en') {
+      chip.textContent = item.word;
+    } else {
+      if (item.pos) {
+        const posSpan = document.createElement('span');
+        posSpan.className = 'pos-tag';
+        posSpan.textContent = item.pos;
+        chip.appendChild(posSpan);
+      }
+      const meaningSpan = document.createElement('span');
+      meaningSpan.textContent = item.meaning;
+      chip.appendChild(meaningSpan);
+    }
+
+    chip.addEventListener('click', (e) => {
+      e.stopPropagation();
+      handleChipClick(side, item.id);
+    });
+
+    chip.addEventListener('dragstart', (e) => {
+      if (state.quiz.checked) return;
+      chip.classList.add('dragging');
+      e.dataTransfer.setData('application/json', JSON.stringify({ side, id: item.id }));
+      e.dataTransfer.effectAllowed = 'move';
+    });
+
+    chip.addEventListener('dragend', () => {
+      chip.classList.remove('dragging');
+    });
+
+    return chip;
+  }
+
+  function createSlotElement(side, cardId, slotIndex) {
+    const slot = document.createElement('div');
+    slot.className = 'slot-box' + (cardId ? ' filled' : '');
+    slot.dataset.side = side;
+    slot.dataset.index = slotIndex;
+
+    if (cardId) {
+      const item = getWordById(cardId);
+      if (item) {
+        const chip = createChipElement(side, item, false);
+        // Clicking a filled slot returns card to pool (unless another chip of same side is selected to swap)
+        chip.addEventListener('click', (e) => {
+          e.stopPropagation();
+          handleSlotClick(side, slotIndex);
+        });
+        slot.appendChild(chip);
+      }
+    } else {
+      const ph = document.createElement('span');
+      ph.className = 'slot-placeholder';
+      ph.textContent = side === 'en' ? `英文空位 ${slotIndex + 1}` : `詞性＋中文空位 ${slotIndex + 1}`;
+      slot.appendChild(ph);
+    }
+
+    slot.addEventListener('click', () => handleSlotClick(side, slotIndex));
+
+    slot.addEventListener('dragover', (e) => {
+      if (state.quiz.checked) return;
+      e.preventDefault();
+      slot.classList.add('drag-over');
+    });
+
+    slot.addEventListener('dragleave', () => {
+      slot.classList.remove('drag-over');
+    });
+
+    slot.addEventListener('drop', (e) => {
+      e.preventDefault();
+      slot.classList.remove('drag-over');
+      if (state.quiz.checked) return;
+      try {
+        const data = JSON.parse(e.dataTransfer.getData('application/json'));
+        if (data && data.side === side && data.id) {
+          placeCardInSlot(side, data.id, slotIndex);
+        } else {
+          showToast(side === 'en' ? '左欄只能放入「英文單字」喔！' : '右欄只能放入「詞性與中文」喔！');
+        }
+      } catch (_) {}
+    });
+
+    return slot;
+  }
+
+  // ---------- Import & AI Prompt ----------
+  function refreshGeneratedPrompt() {
+    const sourceText = document.getElementById('prompt-source-text').value;
+    const limit = document.getElementById('prompt-word-limit').value;
+    const level = document.getElementById('prompt-level').value;
+    document.getElementById('generated-prompt').textContent = VocabParser.generateAIPrompt({
+      sourceText,
+      limit,
+      level
+    });
+  }
+
+  function previewParsedImport() {
+    const raw = document.getElementById('import-raw-text').value;
+    const parsed = VocabParser.parseVocabularyInput(raw);
+    const previewBox = document.getElementById('import-preview-box');
+    const previewList = document.getElementById('import-preview-list');
+    const countText = document.getElementById('preview-count-text');
+    const dupText = document.getElementById('preview-dup-text');
+
+    previewBox.classList.remove('hidden');
+    previewList.innerHTML = '';
+
+    const existingWords = new Set(state.words.map((w) => w.word.toLowerCase()));
+    let dupCount = 0;
+
+    parsed.forEach((item) => {
+      const isDup = existingWords.has(item.word.toLowerCase());
+      if (isDup) dupCount++;
+      const row = document.createElement('div');
+      row.className = 'preview-item';
+      row.innerHTML = `<strong>${escapeHtml(item.word)}</strong> <span class="pos-tag">${escapeHtml(item.pos || '—')}</span> <span>${escapeHtml(item.meaning)}</span>${isDup ? '<span class="muted-text">(已存在)</span>' : ''}`;
+      previewList.appendChild(row);
+    });
+
+    countText.textContent = `解析成功：${parsed.length} 筆`;
+    dupText.textContent = dupCount > 0 ? `其中 ${dupCount} 筆已存在字庫中（將略過重複）` : '';
+    return parsed;
+  }
+
+  function confirmImport() {
+    const parsed = previewParsedImport();
+    if (!parsed.length) {
+      showToast('沒有解析到有效的單字格式，請檢查輸入內容。');
+      return;
+    }
+
+    const existingWords = new Set(state.words.map((w) => w.word.toLowerCase()));
+    let added = 0;
+    const now = Date.now();
+
+    parsed.forEach((item, idx) => {
+      if (!existingWords.has(item.word.toLowerCase())) {
+        state.words.push(SRS.createWordRecord(item.word, item.pos, item.meaning, now + idx));
+        existingWords.add(item.word.toLowerCase());
+        added++;
+      }
+    });
+
+    saveWords();
+    showToast(`成功匯入 ${added} 筆新單字！`);
+    if (added > 0) {
+      document.getElementById('import-raw-text').value = '';
+      document.getElementById('import-preview-box').classList.add('hidden');
+      startQuizRound();
+    }
+  }
+
+  function handleUploadedFile(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      document.getElementById('import-raw-text').value = e.target.result || '';
+      previewParsedImport();
+      showToast(`已讀取檔案：${file.name}`);
+    };
+    reader.readAsText(file, 'UTF-8');
+  }
+
+  // ---------- Review Tab ----------
+  function renderReviewTab() {
+    const now = Date.now();
+    const total = state.words.length;
+    const dueWords = state.words.filter((w) => SRS.isDue(w, now));
+    const newWords = state.words.filter((w) => w.isNew);
+    const masteredWords = state.words.filter((w) => !w.isNew && w.level >= 4);
+
+    const reviewedWords = state.words.filter((w) => !w.isNew);
+    const avgRetention = reviewedWords.length
+      ? Math.round(reviewedWords.reduce((sum, w) => sum + SRS.getRetentionPercent(w, now), 0) / reviewedWords.length)
+      : 0;
+
+    document.getElementById('stat-due').textContent = dueWords.length;
+    document.getElementById('stat-total').textContent = total;
+    document.getElementById('stat-new-sub').textContent = `含尚未測驗新單字 ${newWords.length} 筆`;
+    document.getElementById('stat-retention').textContent = `${avgRetention}%`;
+    document.getElementById('stat-mastered').textContent = masteredWords.length;
+
+    // Stage distribution bars
+    const stageBarsEl = document.getElementById('stage-bars');
+    stageBarsEl.innerHTML = '';
+    SRS.STAGES.forEach((stage) => {
+      const count = state.words.filter((w) => !w.isNew && w.level === stage.level).length;
+      const col = document.createElement('div');
+      col.className = 'stage-col';
+      col.innerHTML = `
+        <div class="stage-col-count">${count}</div>
+        <div class="stage-col-label">${stage.label}</div>
+        <div class="stage-col-desc">${stage.desc}</div>
+      `;
+      stageBarsEl.appendChild(col);
+    });
+
+    // Filtered table
+    const search = state.reviewSearch.trim().toLowerCase();
+    const filtered = state.words.filter((w) => {
+      if (state.reviewFilter === 'due' && !SRS.isDue(w, now)) return false;
+      if (state.reviewFilter === 'weak' && !SRS.isWeak(w)) return false;
+      if (state.reviewFilter === 'new' && !w.isNew) return false;
+      if (state.reviewFilter === 'mastered' && (w.isNew || w.level < 4)) return false;
+      if (search) {
+        const hay = `${w.word} ${w.pos} ${w.meaning}`.toLowerCase();
+        if (!hay.includes(search)) return false;
+      }
+      return true;
+    });
+
+    const tbody = document.getElementById('review-table-body');
+    tbody.innerHTML = '';
+
+    if (!filtered.length) {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td colspan="7" style="text-align:center;color:var(--text-muted);padding:24px;">目前篩選條件下沒有單字</td>`;
+      tbody.appendChild(tr);
+      return;
+    }
+
+    filtered.forEach((w) => {
+      const ret = SRS.getRetentionPercent(w, now);
+      const due = SRS.isDue(w, now);
+      const stageLabel = w.isNew ? '新單字' : SRS.STAGES[w.level]?.label || 'Lv.0';
+      const fillColor = ret >= 70 ? 'var(--green)' : ret >= 40 ? 'var(--amber)' : 'var(--red)';
+
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td><strong>${escapeHtml(w.word)}</strong></td>
+        <td>${w.pos ? `<span class="pos-tag">${escapeHtml(w.pos)}</span> ` : ''}${escapeHtml(w.meaning)}</td>
+        <td><span class="badge-stage ${due ? 'badge-due' : ''}">${stageLabel}</span></td>
+        <td>
+          <span class="retention-bar"><span class="retention-fill" style="width:${ret}%;background:${fillColor}"></span></span>
+          <span>${w.isNew ? '—' : ret + '%'}</span>
+        </td>
+        <td>${w.correctCount || 0} / ${w.wrongCount || 0}</td>
+        <td>${SRS.formatRelativeDue(w, now)}</td>
+        <td>
+          <div class="row-actions">
+            <button class="btn btn-ghost btn-sm" data-action="reset" data-id="${w.id}" type="button">重設</button>
+            <button class="btn btn-ghost btn-sm text-danger" data-action="delete" data-id="${w.id}" type="button">刪除</button>
+          </div>
+        </td>
+      `;
+      tbody.appendChild(tr);
+    });
+  }
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  // ---------- Event Bindings ----------
+  function bindEvents() {
+    // Navigation tabs
+    document.querySelectorAll('.nav-btn').forEach((btn) => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
+
+    // Quiz controls
+    document.getElementById('select-quiz-size').addEventListener('change', () => startQuizRound());
+    document.getElementById('select-quiz-mode').addEventListener('change', () => startQuizRound());
+    document.getElementById('btn-new-round').addEventListener('click', () => startQuizRound());
+    document.getElementById('btn-next-round').addEventListener('click', () => startQuizRound());
+    document.getElementById('btn-retry-wrong').addEventListener('click', () => {
+      if (state.quiz.wrongWords && state.quiz.wrongWords.length) {
+        startQuizRound(state.quiz.wrongWords);
+      }
+    });
+    document.getElementById('btn-clear-slots').addEventListener('click', () => {
+      if (state.quiz.checked) return;
+      state.quiz.enPool = shuffle(state.quiz.items.map((w) => w.id));
+      state.quiz.zhPool = shuffle(state.quiz.items.map((w) => w.id));
+      state.quiz.slots = state.quiz.items.map(() => ({ enId: null, zhId: null }));
+      state.quiz.selected = null;
+      renderQuiz();
+    });
+    document.getElementById('btn-check-answers').addEventListener('click', checkQuizAnswers);
+
+    document.getElementById('btn-go-import').addEventListener('click', () => switchTab('import'));
+    document.getElementById('btn-switch-random').addEventListener('click', () => {
+      document.getElementById('select-quiz-mode').value = 'random';
+      startQuizRound();
+    });
+
+    // Prompt generator
+    ['prompt-source-text', 'prompt-word-limit', 'prompt-level'].forEach((id) => {
+      document.getElementById(id).addEventListener('input', refreshGeneratedPrompt);
+      document.getElementById(id).addEventListener('change', refreshGeneratedPrompt);
+    });
+
+    document.getElementById('btn-copy-prompt').addEventListener('click', async () => {
+      const text = document.getElementById('generated-prompt').textContent;
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast('已複製 AI 提示詞到剪貼簿！');
+      } catch (_) {
+        showToast('複製失敗，請手動選取複製。');
+      }
+    });
+
+    // Import & File upload
+    document.getElementById('btn-fill-sample').addEventListener('click', () => {
+      document.getElementById('import-raw-text').value =
+        'eloquent | adj. | 雄辯的、有說服力的\nsubsequent | adj. | 隨後的、後來的\ncompromise | n./v. | 妥協、折衷';
+      previewParsedImport();
+    });
+    document.getElementById('btn-preview-import').addEventListener('click', previewParsedImport);
+    document.getElementById('btn-confirm-import').addEventListener('click', confirmImport);
+
+    const dropzone = document.getElementById('file-dropzone');
+    const fileInput = document.getElementById('input-word-file');
+    fileInput.addEventListener('change', (e) => handleUploadedFile(e.target.files[0]));
+    dropzone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropzone.classList.add('drag-over');
+    });
+    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('drag-over'));
+    dropzone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropzone.classList.remove('drag-over');
+      if (e.dataTransfer.files[0]) handleUploadedFile(e.dataTransfer.files[0]);
+    });
+
+    // Manual add
+    document.getElementById('manual-add-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const word = document.getElementById('manual-word').value.trim();
+      const pos = document.getElementById('manual-pos').value.trim();
+      const meaning = document.getElementById('manual-meaning').value.trim();
+      if (!word || !meaning) return;
+      state.words.push(SRS.createWordRecord(word, pos, meaning));
+      saveWords();
+      e.target.reset();
+      showToast(`已新增單字：${word}`);
+      startQuizRound();
+    });
+
+    // Review tab filters & actions
+    document.querySelectorAll('.filter-pill').forEach((pill) => {
+      pill.addEventListener('click', () => {
+        state.reviewFilter = pill.dataset.filter;
+        document.querySelectorAll('.filter-pill').forEach((p) => p.classList.remove('active'));
+        pill.classList.add('active');
+        renderReviewTab();
+      });
+    });
+
+    document.getElementById('review-search').addEventListener('input', (e) => {
+      state.reviewSearch = e.target.value;
+      renderReviewTab();
+    });
+
+    document.getElementById('review-table-body').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-action]');
+      if (!btn) return;
+      const id = btn.dataset.id;
+      const action = btn.dataset.action;
+      if (action === 'delete') {
+        state.words = state.words.filter((w) => w.id !== id);
+        saveWords();
+        renderReviewTab();
+        startQuizRound();
+        showToast('已刪除該單字');
+      } else if (action === 'reset') {
+        const idx = state.words.findIndex((w) => w.id === id);
+        if (idx !== -1) {
+          state.words[idx] = Object.assign({}, state.words[idx], {
+            level: 0,
+            isNew: true,
+            lastReviewedAt: null,
+            nextReviewAt: Date.now()
+          });
+          saveWords();
+          renderReviewTab();
+          showToast('已重設該單字記憶曲線');
+        }
+      }
+    });
+
+    document.getElementById('btn-review-due-now').addEventListener('click', () => {
+      document.getElementById('select-quiz-mode').value = 'due_only';
+      switchTab('quiz');
+      startQuizRound();
+    });
+
+    document.getElementById('btn-review-weak-now').addEventListener('click', () => {
+      document.getElementById('select-quiz-mode').value = 'weak';
+      switchTab('quiz');
+      startQuizRound();
+    });
+
+    document.getElementById('btn-clear-all-words').addEventListener('click', () => {
+      if (!confirm('確定要清空整個單字庫與學習紀錄嗎？建議先匯出備份。')) return;
+      state.words = [];
+      saveWords();
+      renderReviewTab();
+      startQuizRound();
+      showToast('已清空單字庫');
+    });
+
+    // Backup export / import
+    document.getElementById('btn-export-backup').addEventListener('click', () => {
+      const blob = new Blob([JSON.stringify(state.words, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `vocab-match-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('已匯出 JSON 備份檔');
+    });
+
+    document.getElementById('input-import-backup').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        try {
+          const data = JSON.parse(ev.target.result);
+          if (Array.isArray(data)) {
+            state.words = data;
+            saveWords();
+            startQuizRound();
+            renderReviewTab();
+            showToast(`已還原 ${data.length} 筆單字紀錄！`);
+          }
+        } catch (_) {
+          showToast('備份檔格式無效');
+        }
+      };
+      reader.readAsText(file, 'UTF-8');
+    });
+  }
+
+  // ---------- Init ----------
+  loadWords();
+  bindEvents();
+  refreshGeneratedPrompt();
+  updateDueBadge();
+  startQuizRound();
+})();
