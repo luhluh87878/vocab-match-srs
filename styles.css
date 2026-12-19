@@ -39,6 +39,9 @@ body {
 }
 
 .app-shell {
+  position: relative;
+  z-index: 1;
+  background: var(--bg);
   max-width: 1260px;
   margin: 0 auto;
   padding: 18px 20px 48px;
@@ -1083,10 +1086,47 @@ textarea {
   display: none;
 }
 
+.pdf-grid-wrap {
+  width: 100%;
+  background: #fff;
+  color: #000;
+  font-family: 'Noto Sans TC', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.pdf-grid-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 8pt;
+  line-height: 1.3;
+  color: #000;
+}
+
+.pdf-grid-table td {
+  border: 1px solid #333;
+  padding: 2px 4px;
+  vertical-align: middle;
+  word-break: break-word;
+  overflow-wrap: break-word;
+}
+
+.pdf-grid-table td.col-en {
+  width: 13%;
+}
+
+.pdf-grid-table td.col-zh {
+  width: 20.33%;
+}
+
+.pdf-grid-table tr {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
 @media print {
   @page {
-    size: A4;
-    margin: 14mm;
+    size: A4 portrait;
+    margin: 8mm;
   }
 
   body {
@@ -1100,51 +1140,6 @@ textarea {
 
   .print-only {
     display: block !important;
-  }
-
-  .print-header {
-    border-bottom: 2px solid #18181b;
-    padding-bottom: 8px;
-    margin-bottom: 12px;
-  }
-
-  .print-header h1 {
-    margin: 0 0 4px;
-    font-size: 18pt;
-  }
-
-  .print-header p {
-    margin: 0;
-    font-size: 10pt;
-    color: #52525b;
-  }
-
-  .print-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 10.5pt;
-  }
-
-  .print-table thead {
-    display: table-header-group;
-  }
-
-  .print-table th,
-  .print-table td {
-    border-bottom: 1px solid #d4d4d8;
-    padding: 7px 8px;
-    text-align: left;
-    vertical-align: top;
-  }
-
-  .print-table th {
-    font-weight: 700;
-    border-bottom: 1.5px solid #18181b;
-    background: #f4f4f5;
-  }
-
-  .print-table tr {
-    break-inside: avoid;
   }
 }
 

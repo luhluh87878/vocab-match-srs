@@ -1008,8 +1008,8 @@
       }
     });
 
-    // Export most-urgent-review vocabulary sheet as PDF
-    document.getElementById('btn-export-backup').addEventListener('click', () => {
+    // Export most-urgent-review vocabulary sheet as PDF (3 pairs / 6 columns per row, matching reference layout)
+    document.getElementById('btn-export-backup').addEventListener('click', async () => {
       if (!state.words.length) {
         showToast('目前字庫中沒有單字可以匯出');
         return;
@@ -1019,44 +1019,67 @@
       const sorted = SRS.sortByUrgency(state.words, now);
       const today = new Date(now).toISOString().slice(0, 10);
 
-      const rowsHtml = sorted.map((w, idx) => {
-        const statusText = w.isNew
-          ? '尚未測驗'
-          : SRS.isDue(w, now)
-            ? '急需複習'
-            : SRS.formatRelativeDue(w, now);
-        return `
-          <tr>
-            <td>${idx + 1}</td>
-            <td><strong>${escapeHtml(w.word)}</strong></td>
-            <td>${escapeHtml(w.pos || '—')}</td>
-            <td>${escapeHtml(w.meaning)}</td>
-            <td>${escapeHtml(statusText)}</td>
-          </tr>
-        `;
-      }).join('');
+      let rowsHtml = '';
+      for (let i = 0; i < sorted.length; i += 3) {
+        rowsHtml += '<tr>';
+        for (let j = 0; j < 3; j++) {
+          const item = sorted[i + j];
+          if (item) {
+            const zhText = item.pos ? `${item.pos} ${item.meaning}` : item.meaning;
+            rowsHtml += `<td class="col-en">${escapeHtml(item.word)}</td><td class="col-zh">${escapeHtml(zhText)}</td>`;
+          } else {
+            rowsHtml += '<td class="col-en"></td><td class="col-zh"></td>';
+          }
+        }
+        rowsHtml += '</tr>';
+      }
+
+      const tableHtml = `
+        <div class="pdf-grid-wrap">
+          <table class="pdf-grid-table">
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+      `;
 
       const printSheet = document.getElementById('print-sheet');
-      printSheet.innerHTML = `
-        <div class="print-header">
-          <h1>VocabMatch SRS — 最需要複習單字表</h1>
-          <p>匯出日期：${today} ｜ 依遺忘曲線複習急迫度排序（共 ${sorted.length} 筆）</p>
-        </div>
-        <table class="print-table">
-          <thead>
-            <tr>
-              <th style="width:36px">#</th>
-              <th style="width:24%">英文單字</th>
-              <th style="width:12%">詞性</th>
-              <th>中文意思</th>
-              <th style="width:18%">複習狀態</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${rowsHtml}
-          </tbody>
-        </table>
-      `;
+      printSheet.innerHTML = tableHtml;
+
+      if (typeof window.html2pdf === 'function') {
+        showToast('正在產生 PDF 單字表...');
+        const tempContainer = document.createElement('div');
+        tempContainer.style.position = 'fixed';
+        tempContainer.style.left = '0';
+        tempContainer.style.top = '0';
+        tempContainer.style.width = '760px';
+        tempContainer.style.zIndex = '0';
+        tempContainer.style.pointerEvents = 'none';
+        tempContainer.style.background = '#fff';
+        tempContainer.innerHTML = tableHtml;
+        document.body.appendChild(tempContainer);
+        try {
+          await window.html2pdf()
+            .set({
+              margin: [8, 8, 8, 8],
+              filename: `最需要複習單字表-${today}.pdf`,
+              image: { type: 'jpeg', quality: 0.98 },
+              html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
+              jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+              pagebreak: { mode: ['avoid-all', 'css', 'legacy'] }
+            })
+            .from(tempContainer.firstElementChild)
+            .save();
+
+          showToast('已匯出 PDF 單字表！');
+          return;
+        } catch (err) {
+          console.warn('html2pdf failed, falling back to print:', err);
+        } finally {
+          if (tempContainer.parentNode) {
+            tempContainer.parentNode.removeChild(tempContainer);
+          }
+        }
+      }
 
       const prevTitle = document.title;
       document.title = `最需要複習單字表-${today}`;
