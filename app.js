@@ -1024,24 +1024,14 @@
       }
     });
 
-    // Export most-urgent-review vocabulary sheet as PDF (3 pairs / 6 columns per row, matching reference layout)
-    document.getElementById('btn-export-backup').addEventListener('click', async () => {
-      if (!state.words.length) {
-        showToast('目前字庫中沒有單字可以匯出');
-        return;
-      }
-
-      const now = Date.now();
-      const sorted = SRS.sortByUrgency(state.words, now);
-      const today = new Date(now).toISOString().slice(0, 10);
-
+    function buildPdfRowsHtml(items) {
       let rowsHtml = '';
-      const tdEnStyle = 'border:1px solid #333;padding:2px 4px;width:13%;vertical-align:middle;word-break:break-word;';
-      const tdZhStyle = 'border:1px solid #333;padding:2px 4px;width:20.33%;vertical-align:middle;word-break:break-word;';
-      for (let i = 0; i < sorted.length; i += 3) {
+      const tdEnStyle = 'border:1px solid #18181b;padding:2px 4px;width:13%;vertical-align:middle;word-break:break-word;color:#000;';
+      const tdZhStyle = 'border:1px solid #18181b;padding:2px 4px;width:20.33%;vertical-align:middle;word-break:break-word;color:#000;';
+      for (let i = 0; i < items.length; i += 3) {
         rowsHtml += '<tr style="break-inside:avoid;page-break-inside:avoid;">';
         for (let j = 0; j < 3; j++) {
-          const item = sorted[i + j];
+          const item = items[i + j];
           if (item) {
             const zhText = item.pos ? `${item.pos} ${item.meaning}` : item.meaning;
             rowsHtml += `<td class="col-en" style="${tdEnStyle}">${escapeHtml(item.word)}</td><td class="col-zh" style="${tdZhStyle}">${escapeHtml(zhText)}</td>`;
@@ -1051,20 +1041,52 @@
         }
         rowsHtml += '</tr>';
       }
+      return rowsHtml;
+    }
 
-      const tableHtml = `
+    function buildPdfTableHtml(items) {
+      return `
         <div class="pdf-grid-wrap" style="width:100%;background:#fff;color:#000;">
           <table class="pdf-grid-table" style="width:100%;border-collapse:collapse;table-layout:fixed;font-size:8pt;line-height:1.3;color:#000;">
-            <tbody>${rowsHtml}</tbody>
+            <tbody>${buildPdfRowsHtml(items)}</tbody>
           </table>
         </div>
       `;
+    }
 
-      const printSheet = document.getElementById('print-sheet');
-      printSheet.innerHTML = tableHtml;
+    // Native vector print / Save as Vector PDF
+    document.getElementById('btn-print-pdf').addEventListener('click', () => {
+      if (!state.words.length) {
+        showToast('目前字庫中沒有單字可以列印');
+        return;
+      }
+      const now = Date.now();
+      const sorted = SRS.sortByUrgency(state.words, now);
+      const today = new Date(now).toISOString().slice(0, 10);
+      document.getElementById('print-sheet').innerHTML = buildPdfTableHtml(sorted);
+      const prevTitle = document.title;
+      document.title = `最需要複習單字表-${today}`;
+      window.print();
+      setTimeout(() => {
+        document.title = prevTitle;
+      }, 300);
+    });
 
-      if (typeof window.html2pdf === 'function') {
-        showToast('正在產生 PDF 單字表...');
+    // Export high-DPI lossless PNG PDF (384+ DPI per page, sharp for printing and zooming on mobile & desktop)
+    document.getElementById('btn-export-backup').addEventListener('click', async () => {
+      if (!state.words.length) {
+        showToast('目前字庫中沒有單字可以匯出');
+        return;
+      }
+
+      const now = Date.now();
+      const sorted = SRS.sortByUrgency(state.words, now);
+      const today = new Date(now).toISOString().slice(0, 10);
+      document.getElementById('print-sheet').innerHTML = buildPdfTableHtml(sorted);
+
+      const JsPDF = window.jspdf && window.jspdf.jsPDF;
+      if (typeof window.html2canvas === 'function' && typeof JsPDF === 'function') {
+        showToast('正在產生高畫質列印用 PDF...');
         const tempContainer = document.createElement('div');
         tempContainer.style.position = 'fixed';
         tempContainer.style.left = '0';
@@ -1073,25 +1095,45 @@
         tempContainer.style.zIndex = '0';
         tempContainer.style.pointerEvents = 'none';
         tempContainer.style.background = '#fff';
-        tempContainer.innerHTML = tableHtml;
         document.body.appendChild(tempContainer);
-        try {
-          await window.html2pdf()
-            .set({
-              margin: [8, 8, 8, 8],
-              filename: `最需要複習單字表-${today}.pdf`,
-              image: { type: 'jpeg', quality: 0.98 },
-              html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
-              jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-              pagebreak: { mode: ['avoid-all', 'css', 'legacy'] }
-            })
-            .from(tempContainer.firstElementChild)
-            .save();
 
-          showToast('已匯出 PDF 單字表！');
+        try {
+          const pdf = new JsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
+          const marginMm = 8;
+          const pageWidthMm = 210 - marginMm * 2;
+          const maxPageHeightMm = 297 - marginMm * 2;
+          const wordsPerPage = 135; // 45 rows x 3 pairs per A4 page
+
+          for (let offset = 0, pageIdx = 0; offset < sorted.length; offset += wordsPerPage, pageIdx++) {
+            const chunk = sorted.slice(offset, offset + wordsPerPage);
+            tempContainer.innerHTML = buildPdfTableHtml(chunk);
+            const targetEl = tempContainer.firstElementChild;
+
+            const canvas = await window.html2canvas(targetEl, {
+              scale: 4,
+              useCORS: true,
+              backgroundColor: '#ffffff',
+              logging: false
+            });
+
+            const imgData = canvas.toDataURL('image/png');
+            let imgHeightMm = (canvas.height * pageWidthMm) / canvas.width;
+            let imgWidthMm = pageWidthMm;
+            if (imgHeightMm > maxPageHeightMm) {
+              const ratio = maxPageHeightMm / imgHeightMm;
+              imgHeightMm = maxPageHeightMm;
+              imgWidthMm = pageWidthMm * ratio;
+            }
+
+            if (pageIdx > 0) pdf.addPage();
+            pdf.addImage(imgData, 'PNG', marginMm, marginMm, imgWidthMm, imgHeightMm, undefined, 'FAST');
+          }
+
+          pdf.save(`最需要複習單字表-${today}.pdf`);
+          showToast('已匯出高畫質 PDF 單字表！');
           return;
         } catch (err) {
-          console.warn('html2pdf failed, falling back to print:', err);
+          console.warn('High-DPI PDF generation failed, falling back to print:', err);
         } finally {
           if (tempContainer.parentNode) {
             tempContainer.parentNode.removeChild(tempContainer);

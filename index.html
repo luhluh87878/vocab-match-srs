@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261219b" />
+  <link rel="stylesheet" href="styles.css?v=20261219c" />
 </head>
 <body>
   <div class="app-shell">
@@ -51,8 +51,11 @@
           <span id="auth-name" class="auth-name"></span>
           <button class="btn btn-ghost btn-sm" id="btn-google-signout" type="button">登出</button>
         </div>
-        <button class="btn btn-ghost btn-sm" id="btn-export-backup" type="button" title="匯出最需要複習單字表 (PDF)">
+        <button class="btn btn-ghost btn-sm" id="btn-export-backup" type="button" title="下載高畫質單字表 (PDF)">
           匯出 PDF
+        </button>
+        <button class="btn btn-ghost btn-sm" id="btn-print-pdf" type="button" title="使用系統列印或存成無限放大不失真向量 PDF">
+          列印
         </button>
         <label class="btn btn-ghost btn-sm" for="input-import-backup" title="匯入備份檔 (JSON)">
           還原
@@ -434,10 +437,11 @@
 
   <section id="print-sheet" class="print-only" aria-hidden="true"></section>
 
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-  <script src="srs.js?v=20261219b"></script>
-  <script src="parser.js?v=20261219b"></script>
-  <script src="app.js?v=20261219b"></script>
-  <script type="module" src="firebase-sync.js?v=20261219b"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script src="srs.js?v=20261219c"></script>
+  <script src="parser.js?v=20261219c"></script>
+  <script src="app.js?v=20261219c"></script>
+  <script type="module" src="firebase-sync.js?v=20261219c"></script>
 </body>
 </html>
