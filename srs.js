@@ -27,7 +27,8 @@
       streak: 0,
       createdAt: now,
       lastReviewedAt: null,
-      nextReviewAt: now // New words are immediately available
+      nextReviewAt: now, // New words are immediately available
+      updatedAt: now
     };
   }
 
@@ -57,6 +58,7 @@
     const updated = Object.assign({}, item);
     updated.isNew = false;
     updated.lastReviewedAt = now;
+    updated.updatedAt = now;
 
     if (isCorrect) {
       updated.correctCount = (updated.correctCount || 0) + 1;

@@ -129,6 +129,7 @@ function startWordsListener(uid) {
   unsubscribeWords = onSnapshot(
     wordsCol,
     async (snap) => {
+      if (snap.metadata.hasPendingWrites) return;
       const cloudWords = [];
       cloudWordIds.clear();
       snap.forEach((d) => {

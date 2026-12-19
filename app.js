@@ -243,6 +243,7 @@
     const now = Date.now();
     let correctTotal = 0;
     const wrongWords = [];
+    const changedWords = [];
 
     state.quiz.slots.forEach((slot) => {
       const ok = isPairMatch(slot.enId, slot.zhId);
@@ -251,13 +252,14 @@
       const idx = state.words.findIndex((w) => w.id === slot.enId);
       if (idx !== -1) {
         state.words[idx] = SRS.recordAnswer(state.words[idx], ok, now);
+        changedWords.push(state.words[idx]);
         if (!ok) wrongWords.push(state.words[idx]);
       }
     });
 
     state.quiz.checked = true;
     state.quiz.wrongWords = wrongWords;
-    saveWords();
+    saveWords(changedWords);
     renderQuiz(correctTotal);
   }
 
@@ -325,10 +327,12 @@
         const fb = document.createElement('div');
         fb.className = 'row-feedback ' + (ok ? 'ok' : 'err');
         if (ok) {
-          fb.innerHTML = `<span>✓ 配對正確</span><span>下次複習：${SRS.formatRelativeDue(leftWord)}</span>`;
+          fb.innerHTML = `<span>✓ 配對正確</span><span>下次複習：${escapeHtml(SRS.formatRelativeDue(leftWord))}</span>`;
         } else {
-          const posText = leftWord.pos ? `${leftWord.pos} ` : '';
-          fb.innerHTML = `<span>✗ 配對錯誤 — 「${leftWord.word}」正確為：${posText}${leftWord.meaning}</span>`;
+          const posText = leftWord && leftWord.pos ? `${escapeHtml(leftWord.pos)} ` : '';
+          const wordText = leftWord ? escapeHtml(leftWord.word) : '';
+          const meaningText = leftWord ? escapeHtml(leftWord.meaning) : '';
+          fb.innerHTML = `<span>✗ 配對錯誤 — 「${wordText}」正確為：${posText}${meaningText}</span>`;
         }
         row.appendChild(fb);
       }
@@ -1091,10 +1095,14 @@
       if (!Array.isArray(cloudWords)) return;
       state.words = cloudWords;
       saveWords(false);
-      startQuizRound();
+      // Do not wipe an in-progress or already-checked quiz round
+      const quizUntouched = !state.quiz.checked && state.quiz.slots.every((s) => !s.enId && !s.zhId);
+      if (!state.quiz.items.length || quizUntouched) {
+        startQuizRound();
+      }
       if (state.activeTab === 'review') renderReviewTab();
       if (state.activeTab === 'urgency') renderUrgencyTab();
-      if (state.activeTab === 'mcq') startMcqRound();
+      if (state.activeTab === 'mcq' && !state.mcq.items.length) startMcqRound();
     },
     onAuthChanged: (user) => {
       const guestBox = document.getElementById('auth-guest-box');
