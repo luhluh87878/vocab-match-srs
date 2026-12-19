@@ -1250,16 +1250,31 @@
         showToast('正在產生向量 PDF（放大不失真）...');
         try {
           const pdfBytes = await generateVectorPdfBytes(sorted);
+          const filename = `最需要複習單字表-${today}.pdf`;
           const blob = new Blob([pdfBytes], { type: 'application/pdf' });
           const url = URL.createObjectURL(blob);
+
+          // Trigger automatic download
           const a = document.createElement('a');
           a.href = url;
-          a.download = `最需要複習單字表-${today}.pdf`;
+          a.download = filename;
           document.body.appendChild(a);
           a.click();
           document.body.removeChild(a);
-          setTimeout(() => URL.revokeObjectURL(url), 5000);
-          showToast('已匯出純向量 PDF 單字表！');
+
+          // Also show modal with direct links for mobile browsers / PWAs
+          const modal = document.getElementById('pdf-modal');
+          const dlLink = document.getElementById('btn-pdf-direct-download');
+          const openLink = document.getElementById('btn-pdf-open-tab');
+          const desc = document.getElementById('pdf-modal-desc');
+
+          dlLink.href = url;
+          dlLink.download = filename;
+          openLink.href = url;
+          desc.textContent = `檔名：${filename}。若未自動下載，請點選下方「下載 PDF 檔案」或「開啟 / 分享 PDF」（下載後可在手機「檔案／下載項目」找到）。`;
+          modal.classList.remove('hidden');
+
+          showToast('純向量 PDF 已準備完成！');
           return;
         } catch (err) {
           console.warn('Vector PDF generation failed, falling back to print:', err);
@@ -1272,6 +1287,10 @@
       setTimeout(() => {
         document.title = prevTitle;
       }, 300);
+    });
+
+    document.getElementById('btn-pdf-modal-close').addEventListener('click', () => {
+      document.getElementById('pdf-modal').classList.add('hidden');
     });
 
     document.getElementById('input-import-backup').addEventListener('change', (e) => {

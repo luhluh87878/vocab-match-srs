@@ -435,13 +435,25 @@
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   </div>
 
+  <div id="pdf-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pdf-modal-title">
+    <div class="modal-card card panel-pad">
+      <h3 id="pdf-modal-title" class="section-title">純向量 PDF 已準備完成</h3>
+      <p class="muted-text" id="pdf-modal-desc" style="margin:8px 0 14px;"></p>
+      <div class="modal-actions">
+        <a id="btn-pdf-direct-download" class="btn btn-primary" href="#" download>下載 PDF 檔案</a>
+        <a id="btn-pdf-open-tab" class="btn btn-secondary" href="#" target="_blank" rel="noopener noreferrer">開啟 / 分享 PDF</a>
+        <button id="btn-pdf-modal-close" class="btn btn-ghost" type="button">關閉</button>
+      </div>
+    </div>
+  </div>
+
   <section id="print-sheet" class="print-only" aria-hidden="true"></section>
 
   <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@pdf-lib/fontkit@1.1.1/dist/fontkit.umd.min.js" crossorigin="anonymous"></script>
-  <script src="srs.js?v=20261219d"></script>
-  <script src="parser.js?v=20261219d"></script>
-  <script src="app.js?v=20261219d"></script>
-  <script type="module" src="firebase-sync.js?v=20261219d"></script>
+  <script src="srs.js?v=20261219e"></script>
+  <script src="parser.js?v=20261219e"></script>
+  <script src="app.js?v=20261219e"></script>
+  <script type="module" src="firebase-sync.js?v=20261219e"></script>
 </body>
 </html>
