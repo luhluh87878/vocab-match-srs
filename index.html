@@ -51,8 +51,8 @@
           <span id="auth-name" class="auth-name"></span>
           <button class="btn btn-ghost btn-sm" id="btn-google-signout" type="button">登出</button>
         </div>
-        <button class="btn btn-ghost btn-sm" id="btn-export-backup" type="button" title="匯出單字庫與學習紀錄 (JSON)">
-          匯出
+        <button class="btn btn-ghost btn-sm" id="btn-export-backup" type="button" title="匯出最需要複習單字表 (PDF)">
+          匯出 PDF
         </button>
         <label class="btn btn-ghost btn-sm" for="input-import-backup" title="匯入備份檔 (JSON)">
           還原
@@ -431,6 +431,8 @@
 
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   </div>
+
+  <section id="print-sheet" class="print-only" aria-hidden="true"></section>
 
   <script src="srs.js"></script>
   <script src="parser.js"></script>

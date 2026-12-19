@@ -1004,16 +1004,62 @@
       }
     });
 
-    // Backup export / import
+    // Export most-urgent-review vocabulary sheet as PDF
     document.getElementById('btn-export-backup').addEventListener('click', () => {
-      const blob = new Blob([JSON.stringify(state.words, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `vocab-match-backup-${new Date().toISOString().slice(0, 10)}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
-      showToast('已匯出 JSON 備份檔');
+      if (!state.words.length) {
+        showToast('目前字庫中沒有單字可以匯出');
+        return;
+      }
+
+      const now = Date.now();
+      const sorted = SRS.sortByUrgency(state.words, now);
+      const today = new Date(now).toISOString().slice(0, 10);
+
+      const rowsHtml = sorted.map((w, idx) => {
+        const statusText = w.isNew
+          ? '尚未測驗'
+          : SRS.isDue(w, now)
+            ? '急需複習'
+            : SRS.formatRelativeDue(w, now);
+        return `
+          <tr>
+            <td>${idx + 1}</td>
+            <td><strong>${escapeHtml(w.word)}</strong></td>
+            <td>${escapeHtml(w.pos || '—')}</td>
+            <td>${escapeHtml(w.meaning)}</td>
+            <td>${escapeHtml(statusText)}</td>
+          </tr>
+        `;
+      }).join('');
+
+      const printSheet = document.getElementById('print-sheet');
+      printSheet.innerHTML = `
+        <div class="print-header">
+          <h1>VocabMatch SRS — 最需要複習單字表</h1>
+          <p>匯出日期：${today} ｜ 依遺忘曲線複習急迫度排序（共 ${sorted.length} 筆）</p>
+        </div>
+        <table class="print-table">
+          <thead>
+            <tr>
+              <th style="width:36px">#</th>
+              <th style="width:24%">英文單字</th>
+              <th style="width:12%">詞性</th>
+              <th>中文意思</th>
+              <th style="width:18%">複習狀態</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml}
+          </tbody>
+        </table>
+      `;
+
+      const prevTitle = document.title;
+      document.title = `最需要複習單字表-${today}`;
+      window.print();
+      setTimeout(() => {
+        document.title = prevTitle;
+      }, 300);
     });
 
     document.getElementById('input-import-backup').addEventListener('change', (e) => {

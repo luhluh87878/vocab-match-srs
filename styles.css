@@ -1078,3 +1078,74 @@ textarea {
   font-size: 14.5px;
 }
 
+/* ==================== PRINT / PDF EXPORT ==================== */
+.print-only {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm;
+  }
+
+  body {
+    background: #fff;
+    color: #000;
+  }
+
+  .app-shell {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-header {
+    border-bottom: 2px solid #18181b;
+    padding-bottom: 8px;
+    margin-bottom: 12px;
+  }
+
+  .print-header h1 {
+    margin: 0 0 4px;
+    font-size: 18pt;
+  }
+
+  .print-header p {
+    margin: 0;
+    font-size: 10pt;
+    color: #52525b;
+  }
+
+  .print-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 10.5pt;
+  }
+
+  .print-table thead {
+    display: table-header-group;
+  }
+
+  .print-table th,
+  .print-table td {
+    border-bottom: 1px solid #d4d4d8;
+    padding: 7px 8px;
+    text-align: left;
+    vertical-align: top;
+  }
+
+  .print-table th {
+    font-weight: 700;
+    border-bottom: 1.5px solid #18181b;
+    background: #f4f4f5;
+  }
+
+  .print-table tr {
+    break-inside: avoid;
+  }
+}
+
+
