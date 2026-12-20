@@ -1142,7 +1142,8 @@ textarea {
     color: #000;
   }
 
-  .app-shell {
+  .app-shell,
+  .modal-backdrop {
     display: none !important;
   }
 
