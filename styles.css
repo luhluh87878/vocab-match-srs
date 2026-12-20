@@ -462,6 +462,11 @@ select:focus, input:focus, textarea:focus {
   border-color: #86efac;
 }
 
+.pair-row.row-hesitant {
+  background: var(--amber-soft);
+  border-color: #fcd34d;
+}
+
 .pair-row.row-wrong {
   background: var(--red-soft);
   border-color: #fca5a5;
@@ -521,6 +526,7 @@ select:focus, input:focus, textarea:focus {
 }
 
 .row-feedback.ok { color: var(--green); font-weight: 600; }
+.row-feedback.hesitant { color: var(--amber); font-weight: 600; }
 .row-feedback.err { color: var(--red); font-weight: 600; }
 
 .slots-footer {

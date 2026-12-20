@@ -131,9 +131,18 @@
     state.quiz.items = selected;
     state.quiz.enPool = shuffle(selected.map((w) => w.id));
     state.quiz.zhPool = shuffle(selected.map((w) => w.id));
-    state.quiz.slots = selected.map(() => ({ enId: null, zhId: null }));
+    state.quiz.slots = selected.map(() => ({
+      enId: null,
+      zhId: null,
+      completedAt: null,
+      lastActionDeltaMs: 0,
+      editCount: 0,
+      eval: null
+    }));
     state.quiz.selected = null;
     state.quiz.checked = false;
+    state.quiz.firstInteractionAt = null;
+    state.quiz.lastActionAt = null;
     state.quiz.scheduleInfo = info;
 
     renderQuiz();
@@ -161,21 +170,40 @@
     const slot = state.quiz.slots[slotIndex];
     if (!slot) return;
 
+    const now = Date.now();
+    if (!state.quiz.firstInteractionAt) {
+      state.quiz.firstInteractionAt = now;
+    }
+
     const poolKey = side === 'en' ? 'enPool' : 'zhPool';
     const slotKey = side === 'en' ? 'enId' : 'zhId';
 
     // Remove card from pool or any previous slot
     state.quiz[poolKey] = state.quiz[poolKey].filter((id) => id !== cardId);
     state.quiz.slots.forEach((s) => {
-      if (s[slotKey] === cardId) s[slotKey] = null;
+      if (s[slotKey] === cardId) {
+        if (s.completedAt) s.editCount = (s.editCount || 0) + 1;
+        s[slotKey] = null;
+        s.completedAt = null;
+      }
     });
 
-    // If target slot already had a card, return it to pool
+    // If target slot already had a card, return it to pool and count as edit
     if (slot[slotKey]) {
       state.quiz[poolKey].push(slot[slotKey]);
+      slot.editCount = (slot.editCount || 0) + 1;
     }
 
     slot[slotKey] = cardId;
+    if (slot.enId && slot.zhId) {
+      const prevTime = state.quiz.lastActionAt || state.quiz.firstInteractionAt || now;
+      slot.lastActionDeltaMs = Math.max(0, now - prevTime);
+      slot.completedAt = now;
+    } else {
+      slot.completedAt = null;
+    }
+
+    state.quiz.lastActionAt = now;
     state.quiz.selected = null;
     renderQuiz();
   }
@@ -187,8 +215,13 @@
     const slotKey = side === 'en' ? 'enId' : 'zhId';
     const poolKey = side === 'en' ? 'enPool' : 'zhPool';
     if (slot[slotKey]) {
+      if (slot.completedAt) {
+        slot.editCount = (slot.editCount || 0) + 1;
+      }
       state.quiz[poolKey].push(slot[slotKey]);
       slot[slotKey] = null;
+      slot.completedAt = null;
+      state.quiz.lastActionAt = Date.now();
       state.quiz.selected = null;
       renderQuiz();
     }
@@ -241,24 +274,69 @@
     }
 
     const now = Date.now();
+    const total = state.quiz.slots.length;
     let correctTotal = 0;
+    let hesitantTotal = 0;
     const wrongWords = [];
     const changedWords = [];
 
-    state.quiz.slots.forEach((slot) => {
+    // Rank slots by completion timestamp ascending (1..N)
+    const ranked = state.quiz.slots
+      .map((slot, idx) => ({ idx, completedAt: slot.completedAt || now }))
+      .sort((a, b) => a.completedAt - b.completedAt);
+
+    const rankInfoByIdx = new Map();
+    ranked.forEach((entry, rankIdx) => {
+      const order = rankIdx + 1;
+      const slot = state.quiz.slots[entry.idx];
+      const deltaMs = rankIdx === 0
+        ? (slot.lastActionDeltaMs || 0)
+        : Math.max(0, (slot.completedAt || now) - (ranked[rankIdx - 1].completedAt || now));
+      rankInfoByIdx.set(entry.idx, { order, deltaMs });
+    });
+
+    state.quiz.slots.forEach((slot, slotIdx) => {
       const ok = isPairMatch(slot.enId, slot.zhId);
-      if (ok) correctTotal++;
+      const { order, deltaMs } = rankInfoByIdx.get(slotIdx) || { order: slotIdx + 1, deltaMs: 0 };
+      const secText = (deltaMs / 1000).toFixed(1) + 's';
+
+      let quality = 'wrong';
+      let reason = '';
+
+      if (ok) {
+        correctTotal++;
+        if (total >= 4 && order === total) {
+          quality = 'hesitant';
+          reason = `最後第 ${order} 順位（刪去法）`;
+        } else if ((slot.editCount || 0) > 0) {
+          quality = 'hesitant';
+          reason = `曾更換答案（第 ${order} 順位）`;
+        } else if (deltaMs > 6500) {
+          quality = 'hesitant';
+          reason = `思考較久 ${secText}（第 ${order} 順位）`;
+        } else if (total >= 5 && order === total - 1 && deltaMs > 4000) {
+          quality = 'hesitant';
+          reason = `倒數第 2 順位＋思考 ${secText}`;
+        } else {
+          quality = 'fluent';
+          reason = `第 ${order} 順位 · ${secText}`;
+        }
+        if (quality === 'hesitant') hesitantTotal++;
+      }
+
+      slot.eval = { ok, quality, reason, order, deltaMs };
 
       const idx = state.words.findIndex((w) => w.id === slot.enId);
       if (idx !== -1) {
-        state.words[idx] = SRS.recordAnswer(state.words[idx], ok, now);
+        state.words[idx] = SRS.recordAnswer(state.words[idx], ok, now, { quality, reason });
         changedWords.push(state.words[idx]);
-        if (!ok) wrongWords.push(state.words[idx]);
+        if (!ok || quality === 'hesitant') wrongWords.push(state.words[idx]);
       }
     });
 
     state.quiz.checked = true;
     state.quiz.wrongWords = wrongWords;
+    state.quiz.hesitantTotal = hesitantTotal;
     saveWords(changedWords);
     renderQuiz(correctTotal);
   }
@@ -322,17 +400,26 @@
 
       if (checked) {
         const ok = isPairMatch(slot.enId, slot.zhId);
-        row.classList.add(ok ? 'row-correct' : 'row-wrong');
+        const evalInfo = slot.eval || { ok, quality: ok ? 'fluent' : 'wrong', reason: '' };
         const leftWord = getWordById(slot.enId);
         const fb = document.createElement('div');
-        fb.className = 'row-feedback ' + (ok ? 'ok' : 'err');
-        if (ok) {
-          fb.innerHTML = `<span>✓ 配對正確</span><span>下次複習：${escapeHtml(SRS.formatRelativeDue(leftWord))}</span>`;
-        } else {
+
+        if (!ok) {
+          row.classList.add('row-wrong');
+          fb.className = 'row-feedback err';
           const posText = leftWord && leftWord.pos ? `${escapeHtml(leftWord.pos)} ` : '';
           const wordText = leftWord ? escapeHtml(leftWord.word) : '';
           const meaningText = leftWord ? escapeHtml(leftWord.meaning) : '';
           fb.innerHTML = `<span>✗ 配對錯誤 — 「${wordText}」正確為：${posText}${meaningText}</span>`;
+        } else if (evalInfo.quality === 'hesitant') {
+          row.classList.add('row-hesitant');
+          fb.className = 'row-feedback hesitant';
+          fb.innerHTML = `<span>✓ 配對正確 · 判定不熟（${escapeHtml(evalInfo.reason)}）</span><span>下次複習：${escapeHtml(SRS.formatRelativeDue(leftWord))}</span>`;
+        } else {
+          row.classList.add('row-correct');
+          fb.className = 'row-feedback ok';
+          const detail = evalInfo.reason ? `（${escapeHtml(evalInfo.reason)}）` : '';
+          fb.innerHTML = `<span>✓ 配對正確${detail}</span><span>下次複習：${escapeHtml(SRS.formatRelativeDue(leftWord))}</span>`;
         }
         row.appendChild(fb);
       }
@@ -352,13 +439,16 @@
         ? checkedCorrectCount
         : slots.filter((s) => isPairMatch(s.enId, s.zhId)).length;
       const pct = Math.round((score / total) * 100);
-      banner.textContent = `批改完成：答對 ${score} / ${total} 題（正確率 ${pct}%），已更新遺忘曲線排程！`;
-      banner.className = 'result-banner ' + (score === total ? 'good' : 'warn');
+      const hesCount = state.quiz.hesitantTotal || 0;
+      const hesNote = hesCount > 0 ? `（含 ${hesCount} 題判定刪去法／耗時較久，已排入加強複習）` : '';
+      banner.textContent = `批改完成：答對 ${score} / ${total} 題（正確率 ${pct}%）${hesNote}！`;
+      banner.className = 'result-banner ' + (score === total && hesCount === 0 ? 'good' : 'warn');
       banner.classList.remove('hidden');
 
       btnCheck.classList.add('hidden');
       btnNext.classList.remove('hidden');
       if (state.quiz.wrongWords && state.quiz.wrongWords.length > 0) {
+        btnRetryWrong.textContent = '重練錯題與不熟單字';
         btnRetryWrong.classList.remove('hidden');
       } else {
         btnRetryWrong.classList.add('hidden');
@@ -858,8 +948,17 @@
       if (state.quiz.checked) return;
       state.quiz.enPool = shuffle(state.quiz.items.map((w) => w.id));
       state.quiz.zhPool = shuffle(state.quiz.items.map((w) => w.id));
-      state.quiz.slots = state.quiz.items.map(() => ({ enId: null, zhId: null }));
+      state.quiz.slots = state.quiz.items.map(() => ({
+        enId: null,
+        zhId: null,
+        completedAt: null,
+        lastActionDeltaMs: 0,
+        editCount: 0,
+        eval: null
+      }));
       state.quiz.selected = null;
+      state.quiz.firstInteractionAt = null;
+      state.quiz.lastActionAt = null;
       renderQuiz();
     });
     document.getElementById('btn-check-answers').addEventListener('click', checkQuizAnswers);

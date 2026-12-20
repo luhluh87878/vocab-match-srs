@@ -54,7 +54,8 @@
   }
 
   // Update SRS state after a matching quiz answer
-  function recordAnswer(item, isCorrect, now = Date.now()) {
+  // meta.quality: 'fluent' (default) | 'hesitant' (elimination / slow / edited)
+  function recordAnswer(item, isCorrect, now = Date.now(), meta = {}) {
     const updated = Object.assign({}, item);
     updated.isNew = false;
     updated.lastReviewedAt = now;
@@ -62,10 +63,20 @@
 
     if (isCorrect) {
       updated.correctCount = (updated.correctCount || 0) + 1;
-      updated.streak = (updated.streak || 0) + 1;
-      const nextLevel = Math.min(STAGES.length - 1, (updated.level || 0) + 1);
-      updated.level = item.isNew ? 1 : nextLevel;
-      updated.nextReviewAt = now + STAGES[updated.level].intervalMs;
+      if (meta && meta.quality === 'hesitant') {
+        updated.streak = 0;
+        const currentLevel = item.isNew ? 0 : (updated.level || 0);
+        updated.level = currentLevel >= 2 ? currentLevel - 1 : 0;
+        const hesitantIntervalMs = updated.level === 0
+          ? 2 * 60 * 60 * 1000 // 2 hours for Lv.0 hesitant
+          : STAGES[updated.level].intervalMs;
+        updated.nextReviewAt = now + hesitantIntervalMs;
+      } else {
+        updated.streak = (updated.streak || 0) + 1;
+        const nextLevel = Math.min(STAGES.length - 1, (updated.level || 0) + 1);
+        updated.level = item.isNew ? 1 : nextLevel;
+        updated.nextReviewAt = now + STAGES[updated.level].intervalMs;
+      }
     } else {
       updated.wrongCount = (updated.wrongCount || 0) + 1;
       updated.streak = 0;
