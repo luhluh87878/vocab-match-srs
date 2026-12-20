@@ -1275,7 +1275,7 @@
       `;
     }
 
-    // Export / Print PDF using native system print & Save-as-PDF preview (100% vector)
+    // Export / Print PDF: show preview modal + trigger native system print
     document.getElementById('btn-export-backup').addEventListener('click', () => {
       if (!state.words.length) {
         showToast('目前字庫中沒有單字可以匯出');
@@ -1283,8 +1283,14 @@
       }
       const now = Date.now();
       const sorted = SRS.sortByUrgency(state.words, now);
-      const today = new Date(now).toISOString().slice(0, 10);
-      document.getElementById('print-sheet').innerHTML = buildPdfTableHtml(sorted);
+      const html = buildPdfTableHtml(sorted);
+      document.getElementById('print-sheet').innerHTML = html;
+      document.getElementById('pdf-preview-body').innerHTML = html;
+      document.getElementById('pdf-modal').classList.remove('hidden');
+    });
+
+    document.getElementById('btn-pdf-system-print').addEventListener('click', () => {
+      const today = new Date().toISOString().slice(0, 10);
       const prevTitle = document.title;
       document.title = `最需要複習單字表-${today}`;
       window.print();

@@ -458,22 +458,26 @@
   </div>
 
   <div id="pdf-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pdf-modal-title">
-    <div class="modal-card card panel-pad">
-      <h3 id="pdf-modal-title" class="section-title">純向量 PDF 已準備完成</h3>
-      <p class="muted-text" id="pdf-modal-desc" style="margin:8px 0 14px;"></p>
-      <div class="modal-actions">
-        <a id="btn-pdf-direct-download" class="btn btn-primary" href="#" download>下載 PDF 檔案</a>
-        <a id="btn-pdf-open-tab" class="btn btn-secondary" href="#" target="_blank" rel="noopener noreferrer">開啟 / 分享 PDF</a>
-        <button id="btn-pdf-modal-close" class="btn btn-ghost" type="button">關閉</button>
+    <div class="modal-card modal-card-wide card panel-pad">
+      <div class="modal-top-bar">
+        <div>
+          <h3 id="pdf-modal-title" class="section-title">單字表列印 / PDF 預覽</h3>
+          <p class="muted-text" style="font-size:12px;">若手機無反應（如 LINE 內建瀏覽器），請改用 Safari / Chrome 開啟本網頁。</p>
+        </div>
+        <div class="modal-actions">
+          <button id="btn-pdf-system-print" class="btn btn-primary btn-sm" type="button">系統列印 / 另存 PDF</button>
+          <button id="btn-pdf-modal-close" class="btn btn-ghost btn-sm" type="button">關閉</button>
+        </div>
       </div>
+      <div id="pdf-preview-body" class="pdf-preview-body"></div>
     </div>
   </div>
 
   <section id="print-sheet" class="print-only" aria-hidden="true"></section>
 
-  <script src="srs.js?v=20261220c"></script>
-  <script src="parser.js?v=20261220c"></script>
-  <script src="app.js?v=20261220c"></script>
-  <script type="module" src="firebase-sync.js?v=20261220c"></script>
+  <script src="srs.js?v=20261220d"></script>
+  <script src="parser.js?v=20261220d"></script>
+  <script src="app.js?v=20261220d"></script>
+  <script type="module" src="firebase-sync.js?v=20261220d"></script>
 </body>
 </html>
