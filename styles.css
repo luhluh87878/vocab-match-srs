@@ -1212,4 +1212,10 @@ textarea {
   margin-top: 2px;
 }
 
+.load-more-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 14px 0 4px;
+}
+
 

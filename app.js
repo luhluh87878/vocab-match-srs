@@ -53,7 +53,9 @@
       scheduleInfo: { dueCount: 0, newCount: 0, fillerCount: 0 }
     },
     reviewFilter: 'all',
-    reviewSearch: ''
+    reviewSearch: '',
+    reviewLimit: 80,
+    urgencyLimit: 80
   };
 
   // ---------- Persistence ----------
@@ -650,7 +652,8 @@
   }
 
   // ---------- Review Tab ----------
-  function renderReviewTab() {
+  function renderReviewTab(resetLimit = true) {
+    if (resetLimit) state.reviewLimit = 80;
     const now = Date.now();
     const total = state.words.length;
     const dueWords = state.words.filter((w) => SRS.isDue(w, now));
@@ -700,14 +703,20 @@
     const tbody = document.getElementById('review-table-body');
     tbody.innerHTML = '';
 
+    const loadMoreWrap = document.getElementById('review-load-more-wrap');
+    const loadMoreBtn = document.getElementById('btn-review-load-more');
+
     if (!filtered.length) {
       const tr = document.createElement('tr');
       tr.innerHTML = `<td colspan="7" style="text-align:center;color:var(--text-muted);padding:24px;">目前篩選條件下沒有單字</td>`;
       tbody.appendChild(tr);
+      loadMoreWrap.classList.add('hidden');
       return;
     }
 
-    filtered.forEach((w) => {
+    const visible = filtered.slice(0, state.reviewLimit);
+    const frag = document.createDocumentFragment();
+    visible.forEach((w) => {
       const ret = SRS.getRetentionPercent(w, now);
       const due = SRS.isDue(w, now);
       const stageLabel = w.isNew ? '新單字' : SRS.STAGES[w.level]?.label || 'Lv.0';
@@ -731,8 +740,17 @@
           </div>
         </td>
       `;
-      tbody.appendChild(tr);
+      frag.appendChild(tr);
     });
+    tbody.appendChild(frag);
+
+    const remaining = filtered.length - visible.length;
+    if (remaining > 0) {
+      loadMoreBtn.textContent = `顯示更多（還有 ${remaining} 筆）`;
+      loadMoreWrap.classList.remove('hidden');
+    } else {
+      loadMoreWrap.classList.add('hidden');
+    }
   }
 
   function escapeHtml(str) {
@@ -918,7 +936,8 @@
   }
 
   // ---------- Urgency Minimalist List ----------
-  function renderUrgencyTab() {
+  function renderUrgencyTab(resetLimit = true) {
+    if (resetLimit) state.urgencyLimit = 80;
     const sorted = SRS.sortByUrgency(state.words, Date.now());
     const examples = loadExamplesMap();
     document.getElementById('urgency-total-count').textContent = `${sorted.length} 筆`;
@@ -926,14 +945,20 @@
     const tbody = document.getElementById('urgency-table-body');
     tbody.innerHTML = '';
 
+    const loadMoreWrap = document.getElementById('urgency-load-more-wrap');
+    const loadMoreBtn = document.getElementById('btn-urgency-load-more');
+
     if (!sorted.length) {
       const tr = document.createElement('tr');
       tr.innerHTML = `<td colspan="3" style="text-align:center;color:var(--text-muted);padding:24px;">目前字庫中沒有單字</td>`;
       tbody.appendChild(tr);
+      loadMoreWrap.classList.add('hidden');
       return;
     }
 
-    sorted.forEach((w) => {
+    const visible = sorted.slice(0, state.urgencyLimit);
+    const frag = document.createDocumentFragment();
+    visible.forEach((w) => {
       const ex = examples[String(w.word || '').trim().toLowerCase()];
       const exHtml = ex
         ? `<div class="urgency-example-line"><div>${escapeHtml(ex.en)}</div><div class="urgency-example-zh">${escapeHtml(ex.zh)}</div></div>`
@@ -944,8 +969,17 @@
         <td>${w.pos ? `<span class="pos-tag">${escapeHtml(w.pos)}</span>` : '—'}</td>
         <td>${escapeHtml(w.meaning)}</td>
       `;
-      tbody.appendChild(tr);
+      frag.appendChild(tr);
     });
+    tbody.appendChild(frag);
+
+    const remaining = sorted.length - visible.length;
+    if (remaining > 0) {
+      loadMoreBtn.textContent = `顯示更多（還有 ${remaining} 筆）`;
+      loadMoreWrap.classList.remove('hidden');
+    } else {
+      loadMoreWrap.classList.add('hidden');
+    }
   }
 
   // ---------- Event Bindings ----------
@@ -1108,9 +1142,21 @@
       });
     });
 
+    let searchTimer = null;
     document.getElementById('review-search').addEventListener('input', (e) => {
       state.reviewSearch = e.target.value;
-      renderReviewTab();
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => renderReviewTab(), 180);
+    });
+
+    document.getElementById('btn-review-load-more').addEventListener('click', () => {
+      state.reviewLimit += 80;
+      renderReviewTab(false);
+    });
+
+    document.getElementById('btn-urgency-load-more').addEventListener('click', () => {
+      state.urgencyLimit += 80;
+      renderUrgencyTab(false);
     });
 
     document.getElementById('review-table-body').addEventListener('click', (e) => {
