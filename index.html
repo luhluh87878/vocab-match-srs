@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261219f" />
+  <link rel="stylesheet" href="styles.css?v=20261220a" />
 </head>
 <body>
   <div class="app-shell">
@@ -237,9 +237,28 @@
           <div class="panel-head urgency-head">
             <div>
               <h2 id="urgency-heading" class="section-title">需複習程度排序清單</h2>
-              <p class="muted-text">由最急需複習到最熟練排序，僅顯示英文、詞性與中文。</p>
+              <p class="muted-text">由最急需複習到最熟練排序，僅顯示英文、詞性與中文（含已套用的例句）。</p>
             </div>
-            <span class="pill" id="urgency-total-count">0 筆</span>
+            <div class="urgency-actions">
+              <button class="btn btn-primary btn-sm" id="btn-copy-example-prompt" type="button">
+                複製前 20 題 AI 造句提示詞
+              </button>
+              <button class="btn btn-secondary btn-sm" id="btn-toggle-example-import" type="button">
+                貼上 AI 例句
+              </button>
+              <span class="pill" id="urgency-total-count">0 筆</span>
+            </div>
+          </div>
+
+          <div id="urgency-example-box" class="urgency-example-box hidden">
+            <label for="urgency-example-input" class="muted-text" style="display:block;margin-bottom:6px;">
+              貼上 AI 回傳的例句（格式：<code>英文單字 | 英文例句 | 繁體中文翻譯</code>，每行一筆）：
+            </label>
+            <textarea id="urgency-example-input" rows="4" placeholder="resilient | She remained resilient despite the setbacks. | 儘管遭遇挫折，她依然保持堅韌。"></textarea>
+            <div class="urgency-example-actions">
+              <button class="btn btn-ghost btn-sm text-danger" id="btn-clear-examples" type="button">清除所有例句</button>
+              <button class="btn btn-primary btn-sm" id="btn-apply-examples" type="button">套用例句到清單</button>
+            </div>
           </div>
 
           <div class="table-wrap">
@@ -451,9 +470,9 @@
 
   <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@pdf-lib/fontkit@1.1.1/dist/fontkit.umd.min.js" crossorigin="anonymous"></script>
-  <script src="srs.js?v=20261219f"></script>
-  <script src="parser.js?v=20261219f"></script>
-  <script src="app.js?v=20261219f"></script>
-  <script type="module" src="firebase-sync.js?v=20261219f"></script>
+  <script src="srs.js?v=20261220a"></script>
+  <script src="parser.js?v=20261220a"></script>
+  <script src="app.js?v=20261220a"></script>
+  <script type="module" src="firebase-sync.js?v=20261220a"></script>
 </body>
 </html>

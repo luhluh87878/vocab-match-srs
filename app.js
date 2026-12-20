@@ -3,6 +3,22 @@
   'use strict';
 
   const STORAGE_KEY = 'vocab_match_srs_words_v1';
+  const EXAMPLES_STORAGE_KEY = 'vocab_match_srs_examples_v1';
+
+  function loadExamplesMap() {
+    try {
+      const raw = localStorage.getItem(EXAMPLES_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch (_) {}
+    return {};
+  }
+
+  function saveExamplesMap(map) {
+    localStorage.setItem(EXAMPLES_STORAGE_KEY, JSON.stringify(map));
+  }
 
   const DEFAULT_SAMPLE_WORDS = [
     { word: 'resilient', pos: 'adj.', meaning: '有彈性的、能迅速恢復的' },
@@ -904,6 +920,7 @@
   // ---------- Urgency Minimalist List ----------
   function renderUrgencyTab() {
     const sorted = SRS.sortByUrgency(state.words, Date.now());
+    const examples = loadExamplesMap();
     document.getElementById('urgency-total-count').textContent = `${sorted.length} 筆`;
 
     const tbody = document.getElementById('urgency-table-body');
@@ -917,9 +934,13 @@
     }
 
     sorted.forEach((w) => {
+      const ex = examples[String(w.word || '').trim().toLowerCase()];
+      const exHtml = ex
+        ? `<div class="urgency-example-line"><div>${escapeHtml(ex.en)}</div><div class="urgency-example-zh">${escapeHtml(ex.zh)}</div></div>`
+        : '';
       const tr = document.createElement('tr');
       tr.innerHTML = `
-        <td><strong>${escapeHtml(w.word)}</strong></td>
+        <td><strong>${escapeHtml(w.word)}</strong>${exHtml}</td>
         <td>${w.pos ? `<span class="pos-tag">${escapeHtml(w.pos)}</span>` : '—'}</td>
         <td>${escapeHtml(w.meaning)}</td>
       `;
@@ -967,6 +988,61 @@
     document.getElementById('btn-switch-random').addEventListener('click', () => {
       document.getElementById('select-quiz-mode').value = 'random';
       startQuizRound();
+    });
+
+    // Urgency example sentence prompt & import
+    document.getElementById('btn-copy-example-prompt').addEventListener('click', async () => {
+      const top20 = SRS.sortByUrgency(state.words, Date.now()).slice(0, 20);
+      if (!top20.length) {
+        showToast('目前字庫中沒有單字');
+        return;
+      }
+      const listText = top20.map((w, i) => `${i + 1}. ${w.word}${w.pos ? ' (' + w.pos + ')' : ''} - ${w.meaning}`).join('\n');
+      const promptText = `請為以下 ${top20.length} 個急需複習的英文單字各造 1 個自然實用的英文例句，並附上繁體中文翻譯。\n請嚴格遵守以下輸出格式，不要加入多餘說明、編號或 Markdown 符號，每一行一筆，使用半形直線符號「|」分隔三個欄位：\n\n英文單字 | 英文例句 | 繁體中文翻譯\n\n單字清單：\n${listText}`;
+      try {
+        await navigator.clipboard.writeText(promptText);
+        showToast(`已複製前 ${top20.length} 題 AI 造句提示詞！`);
+      } catch (_) {
+        showToast('複製失敗，請確認瀏覽器剪貼簿權限');
+      }
+    });
+
+    document.getElementById('btn-toggle-example-import').addEventListener('click', () => {
+      document.getElementById('urgency-example-box').classList.toggle('hidden');
+    });
+
+    document.getElementById('btn-apply-examples').addEventListener('click', () => {
+      const raw = document.getElementById('urgency-example-input').value.trim();
+      if (!raw) {
+        showToast('請先貼上 AI 回傳的例句內容');
+        return;
+      }
+      const map = loadExamplesMap();
+      let count = 0;
+      raw.split(/\r?\n/).forEach((line) => {
+        const cleaned = line.trim().replace(/^[\d]+[.)、\s]+/, '').replace(/^[-*•]\s+/, '');
+        if (!cleaned || !cleaned.includes('|')) return;
+        const parts = cleaned.replace(/^\|+|\|+$/g, '').split('|').map((s) => s.trim());
+        if (parts.length >= 3 && parts[0] && parts[1] && parts[2]) {
+          map[parts[0].toLowerCase()] = { en: parts[1], zh: parts.slice(2).join(' ') };
+          count++;
+        }
+      });
+      if (!count) {
+        showToast('未解析到有效例句，請確認格式為：英文 | 英文例句 | 中文翻譯');
+        return;
+      }
+      saveExamplesMap(map);
+      document.getElementById('urgency-example-input').value = '';
+      document.getElementById('urgency-example-box').classList.add('hidden');
+      renderUrgencyTab();
+      showToast(`已套用 ${count} 筆例句到急迫度清單！`);
+    });
+
+    document.getElementById('btn-clear-examples').addEventListener('click', () => {
+      localStorage.removeItem(EXAMPLES_STORAGE_KEY);
+      renderUrgencyTab();
+      showToast('已清除所有例句');
     });
 
     // Prompt generator
