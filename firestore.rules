@@ -63,6 +63,15 @@ service cloud.firestore {
         && data.updatedAt is number && data.updatedAt >= 0;
     }
 
+    function isValidExample(data) {
+      return data.keys().hasAll(['wordKey', 'en', 'zh', 'updatedAt'])
+        && data.keys().hasOnly(['wordKey', 'en', 'zh', 'updatedAt'])
+        && data.wordKey is string && data.wordKey.size() >= 1 && data.wordKey.size() <= 120
+        && data.en is string && data.en.size() >= 1 && data.en.size() <= 1000
+        && data.zh is string && data.zh.size() >= 1 && data.zh.size() <= 1000
+        && data.updatedAt is number && data.updatedAt >= 0;
+    }
+
     match /users/{userId} {
       allow get, list, delete: if isOwner(userId);
       allow create: if isOwner(userId)
@@ -81,6 +90,13 @@ service cloud.firestore {
           && request.resource.data.id == wordId
           && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)
           && isValidWord(request.resource.data);
+      }
+
+      match /examples/{wordKey} {
+        allow get, list, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && request.resource.data.wordKey == wordKey
+          && isValidExample(request.resource.data);
       }
     }
   }

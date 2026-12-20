@@ -16,8 +16,12 @@
     return {};
   }
 
-  function saveExamplesMap(map) {
+  function saveExamplesMap(map, syncSubset = null) {
     localStorage.setItem(EXAMPLES_STORAGE_KEY, JSON.stringify(map));
+    if (syncSubset !== false && window.FirebaseSync && window.FirebaseSync.getCurrentUser()) {
+      const toSync = syncSubset && typeof syncSubset === 'object' ? syncSubset : map;
+      window.FirebaseSync.syncExamplesToCloud(toSync);
+    }
   }
 
   const DEFAULT_SAMPLE_WORDS = [
@@ -1052,13 +1056,17 @@
         return;
       }
       const map = loadExamplesMap();
+      const addedMap = {};
       let count = 0;
       raw.split(/\r?\n/).forEach((line) => {
         const cleaned = line.trim().replace(/^[\d]+[.)、\s]+/, '').replace(/^[-*•]\s+/, '');
         if (!cleaned || !cleaned.includes('|')) return;
         const parts = cleaned.replace(/^\|+|\|+$/g, '').split('|').map((s) => s.trim());
         if (parts.length >= 3 && parts[0] && parts[1] && parts[2]) {
-          map[parts[0].toLowerCase()] = { en: parts[1], zh: parts.slice(2).join(' ') };
+          const key = parts[0].toLowerCase();
+          const entry = { en: parts[1], zh: parts.slice(2).join(' ') };
+          map[key] = entry;
+          addedMap[key] = entry;
           count++;
         }
       });
@@ -1066,7 +1074,7 @@
         showToast('未解析到有效例句，請確認格式為：英文 | 英文例句 | 中文翻譯');
         return;
       }
-      saveExamplesMap(map);
+      saveExamplesMap(map, addedMap);
       document.getElementById('urgency-example-input').value = '';
       document.getElementById('urgency-example-box').classList.add('hidden');
       renderUrgencyTab();
@@ -1075,6 +1083,9 @@
 
     document.getElementById('btn-clear-examples').addEventListener('click', () => {
       localStorage.removeItem(EXAMPLES_STORAGE_KEY);
+      if (window.FirebaseSync && window.FirebaseSync.getCurrentUser()) {
+        window.FirebaseSync.clearAllExamplesFromCloud();
+      }
       renderUrgencyTab();
       showToast('已清除所有例句');
     });
@@ -1328,6 +1339,12 @@
   // ---------- Firebase Bridge ----------
   window.VocabApp = {
     getWords: () => state.words,
+    getExamples: () => loadExamplesMap(),
+    applyCloudExamples: (cloudMap) => {
+      if (!cloudMap || typeof cloudMap !== 'object') return;
+      saveExamplesMap(cloudMap, false);
+      if (state.activeTab === 'urgency') renderUrgencyTab(false);
+    },
     applyCloudWords: (cloudWords) => {
       if (!Array.isArray(cloudWords)) return;
       state.words = cloudWords;

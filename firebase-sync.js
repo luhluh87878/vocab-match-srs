@@ -30,7 +30,9 @@ let auth = null;
 let db = null;
 let currentUser = null;
 let unsubscribeWords = null;
+let unsubscribeExamples = null;
 let cloudWordIds = new Set();
+let cloudExampleIds = new Set();
 
 function handleFirestoreError(error, operationType, path) {
   const u = auth?.currentUser;
@@ -86,7 +88,12 @@ async function initFirebase() {
         unsubscribeWords();
         unsubscribeWords = null;
       }
+      if (unsubscribeExamples) {
+        unsubscribeExamples();
+        unsubscribeExamples = null;
+      }
       cloudWordIds.clear();
+      cloudExampleIds.clear();
       currentUser = user || null;
 
       if (window.VocabApp && typeof window.VocabApp.onAuthChanged === 'function') {
@@ -96,6 +103,7 @@ async function initFirebase() {
       if (user) {
         await upsertUserProfile(user);
         startWordsListener(user.uid);
+        startExamplesListener(user.uid);
       }
     });
   } catch (err) {
@@ -219,6 +227,84 @@ async function clearAllWordsFromCloud() {
   await Promise.all(ids.map((id) => deleteWordFromCloud(id)));
 }
 
+function startExamplesListener(uid) {
+  const path = `users/${uid}/examples`;
+  const exCol = collection(db, 'users', uid, 'examples');
+  let initialHandled = false;
+
+  unsubscribeExamples = onSnapshot(
+    exCol,
+    async (snap) => {
+      if (snap.metadata.hasPendingWrites) return;
+      const cloudMap = {};
+      cloudExampleIds.clear();
+      snap.forEach((d) => {
+        const data = d.data();
+        cloudExampleIds.add(d.id);
+        cloudMap[d.id] = { en: data.en, zh: data.zh };
+      });
+
+      if (!initialHandled && window.VocabApp && typeof window.VocabApp.getExamples === 'function') {
+        initialHandled = true;
+        const localMap = window.VocabApp.getExamples();
+        if (Object.keys(localMap).length > 0 && Object.keys(cloudMap).length === 0) {
+          await syncExamplesToCloud(localMap);
+          return;
+        }
+      }
+
+      if (window.VocabApp && typeof window.VocabApp.applyCloudExamples === 'function') {
+        window.VocabApp.applyCloudExamples(cloudMap);
+      }
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.LIST, path);
+    }
+  );
+}
+
+async function syncExamplesToCloud(examplesMap) {
+  if (!currentUser || !db || !examplesMap || typeof examplesMap !== 'object') return;
+  const now = Date.now();
+  const entries = Object.entries(examplesMap);
+  await Promise.all(
+    entries.map(async ([rawKey, val]) => {
+      const wordKey = String(rawKey).trim().toLowerCase().slice(0, 120);
+      if (!wordKey || !val || !val.en || !val.zh) return;
+      const path = `users/${currentUser.uid}/examples/${wordKey}`;
+      try {
+        await setDoc(
+          doc(db, 'users', currentUser.uid, 'examples', wordKey),
+          {
+            wordKey,
+            en: String(val.en).slice(0, 1000),
+            zh: String(val.zh).slice(0, 1000),
+            updatedAt: now
+          },
+          { merge: true }
+        );
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, path);
+      }
+    })
+  );
+}
+
+async function clearAllExamplesFromCloud() {
+  if (!currentUser || !db) return;
+  const ids = Array.from(cloudExampleIds);
+  await Promise.all(
+    ids.map(async (id) => {
+      const path = `users/${currentUser.uid}/examples/${id}`;
+      try {
+        await deleteDoc(doc(db, 'users', currentUser.uid, 'examples', id));
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, path);
+      }
+    })
+  );
+}
+
 window.FirebaseSync = {
   initFirebase,
   signInWithGoogle,
@@ -227,6 +313,8 @@ window.FirebaseSync = {
   syncWordsToCloud,
   deleteWordFromCloud,
   clearAllWordsFromCloud,
+  syncExamplesToCloud,
+  clearAllExamplesFromCloud,
   getCurrentUser: () => currentUser
 };
 
