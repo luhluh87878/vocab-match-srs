@@ -416,7 +416,8 @@
       row.className = 'pair-row';
 
       const enSlot = createSlotElement('en', slot.enId, idx);
-      const zhSlot = createSlotElement('zh', slot.zhId, idx);
+      const isWrongChecked = checked && !isPairMatch(slot.enId, slot.zhId);
+      const zhSlot = createSlotElement('zh', isWrongChecked ? slot.enId : slot.zhId, idx);
       row.appendChild(enSlot);
       row.appendChild(zhSlot);
 
@@ -429,10 +430,7 @@
         if (!ok) {
           row.classList.add('row-wrong');
           fb.className = 'row-feedback err';
-          const posText = leftWord && leftWord.pos ? `${escapeHtml(leftWord.pos)} ` : '';
-          const wordText = leftWord ? escapeHtml(leftWord.word) : '';
-          const meaningText = leftWord ? escapeHtml(leftWord.meaning) : '';
-          fb.innerHTML = `<span>✗ 配對錯誤 — 「${wordText}」正確為：${posText}${meaningText}</span>`;
+          fb.innerHTML = `<span>✗ 配對錯誤</span><span>下次複習：${escapeHtml(SRS.formatRelativeDue(leftWord))}</span>`;
         } else if (evalInfo.quality === 'hesitant') {
           row.classList.add('row-hesitant');
           fb.className = 'row-feedback hesitant';
