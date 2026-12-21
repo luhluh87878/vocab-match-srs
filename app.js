@@ -1291,7 +1291,7 @@
         return;
       }
       const now = Date.now();
-      const sorted = SRS.sortByUrgency(state.words, now);
+      const sorted = SRS.sortByUrgency(state.words, now).slice(0, 270);
       const html = buildPdfTableHtml(sorted);
       document.getElementById('print-sheet').innerHTML = html;
       document.getElementById('pdf-preview-body').innerHTML = html;
