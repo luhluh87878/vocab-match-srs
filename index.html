@@ -440,23 +440,23 @@
     <div class="modal-card modal-card-wide card panel-pad">
       <div class="modal-top-bar">
         <div>
-          <h3 id="pdf-modal-title" class="section-title">單字表列印 / PDF 預覽（15 組 · 一頁 45 字）</h3>
-          <p class="muted-text" style="font-size:12px;">每組包含 3 個單字＋1 句三字合造英文例句＋中文翻譯。</p>
+          <h3 id="pdf-modal-title" class="section-title">單字表列印 / PDF 預覽（30 組 · 兩頁 90 字）</h3>
+          <p class="muted-text" style="font-size:12px;">取最需複習的前 90 字，可讓 AI 自由分組排列並造三字例句。</p>
         </div>
         <div class="modal-actions">
-          <button id="btn-copy-pdf-prompt" class="btn btn-secondary btn-sm" type="button">複製 15 組 AI 造句提示詞</button>
-          <button id="btn-toggle-pdf-examples" class="btn btn-secondary btn-sm" type="button">貼上 AI 例句</button>
+          <button id="btn-copy-pdf-prompt" class="btn btn-secondary btn-sm" type="button">複製 90 字 AI 分組造句提示詞</button>
+          <button id="btn-toggle-pdf-examples" class="btn btn-secondary btn-sm" type="button">貼上 AI 結果</button>
           <button id="btn-pdf-system-print" class="btn btn-primary btn-sm" type="button">系統列印 / 另存 PDF</button>
           <button id="btn-pdf-modal-close" class="btn btn-ghost btn-sm" type="button">關閉</button>
         </div>
       </div>
       <div id="pdf-example-box" class="urgency-example-box hidden" style="margin-bottom:0;">
         <label for="pdf-example-input" class="muted-text" style="display:block;margin-bottom:6px;">
-          貼上 AI 回傳的 15 組例句（格式：<code>組別 | 英文例句 | 繁體中文翻譯</code>，每行一組）：
+          貼上 AI 回傳結果（格式：<code>英文1 | 英文2 | 英文3 | 英文例句 | 繁體中文翻譯</code>，每行一組）：
         </label>
-        <textarea id="pdf-example-input" rows="4" placeholder="1 | Although the crisis seemed inevitable, our resilient team managed to allocate resources wisely. | 雖然危機看似不可避免，但我們堅韌的團隊仍設法明智地分配資源。"></textarea>
+        <textarea id="pdf-example-input" rows="4" placeholder="inevitable | resilient | allocate | Although the crisis seemed inevitable, our resilient team managed to allocate resources wisely. | 雖然危機看似不可避免，但我們堅韌的團隊仍設法明智地分配資源。"></textarea>
         <div class="urgency-example-actions">
-          <button class="btn btn-ghost btn-sm text-danger" id="btn-clear-pdf-examples" type="button">清除列印例句</button>
+          <button class="btn btn-ghost btn-sm text-danger" id="btn-clear-pdf-examples" type="button">清除並恢復預設排序</button>
           <button class="btn btn-primary btn-sm" id="btn-apply-pdf-examples" type="button">套用到預覽表</button>
         </div>
       </div>
@@ -466,9 +466,9 @@
 
   <section id="print-sheet" class="print-only" aria-hidden="true"></section>
 
-  <script src="srs.js?v=20261223a"></script>
-  <script src="parser.js?v=20261223a"></script>
-  <script src="app.js?v=20261223a"></script>
-  <script type="module" src="firebase-sync.js?v=20261223a"></script>
+  <script src="srs.js?v=20261223b"></script>
+  <script src="parser.js?v=20261223b"></script>
+  <script src="app.js?v=20261223b"></script>
+  <script type="module" src="firebase-sync.js?v=20261223b"></script>
 </body>
 </html>

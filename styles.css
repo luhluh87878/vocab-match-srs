@@ -1196,6 +1196,11 @@ textarea {
   .print-only {
     display: block !important;
   }
+
+  .pdf-page-break {
+    break-before: page;
+    page-break-before: always;
+  }
 }
 
 /* ==================== MODAL ==================== */

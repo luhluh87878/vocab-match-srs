@@ -1176,66 +1176,72 @@
       }
     });
 
-    const GROUP_EXAMPLES_KEY = 'vocab_match_srs_group_examples_v1';
-    let currentPdfGroups = [];
+    const PDF_ARRANGED_KEY = 'vocab_match_srs_pdf_arranged_v1';
+    let currentPdfTop90 = [];
 
-    function loadGroupExamplesMap() {
+    function loadPdfArrangedGroups() {
       try {
-        const raw = localStorage.getItem(GROUP_EXAMPLES_KEY);
+        const raw = localStorage.getItem(PDF_ARRANGED_KEY);
         if (raw) {
           const parsed = JSON.parse(raw);
-          if (parsed && typeof parsed === 'object') return parsed;
+          if (Array.isArray(parsed)) return parsed;
         }
       } catch (_) {}
-      return {};
+      return null;
     }
 
-    function saveGroupExamplesMap(map) {
-      localStorage.setItem(GROUP_EXAMPLES_KEY, JSON.stringify(map));
+    function savePdfArrangedGroups(groups) {
+      localStorage.setItem(PDF_ARRANGED_KEY, JSON.stringify(groups));
     }
 
-    function getGroupKey(groupItems) {
-      return groupItems.map((it) => (it ? it.word.trim().toLowerCase() : '')).filter(Boolean).join('|');
-    }
-
-    function buildPdfTableHtml(items) {
-      const groupExamples = loadGroupExamplesMap();
+    function renderPdfGroupTbody(groupItems, ex, isPageTwoStart) {
       const tdEnStyle = 'border:1px solid #18181b;padding:1.5px 4px;width:13%;vertical-align:middle;word-break:break-word;color:#000;';
       const tdZhStyle = 'border:1px solid #18181b;padding:1.5px 4px;width:20.33%;vertical-align:middle;word-break:break-word;color:#000;';
       const tdSentEnStyle = 'border:1px solid #18181b;padding:2px 5px;height:16px;vertical-align:middle;word-break:break-word;color:#000;';
       const tdSentZhStyle = 'border:1px solid #18181b;border-bottom:1.6px solid #18181b;padding:2px 5px;height:16px;vertical-align:middle;word-break:break-word;color:#000;';
 
-      currentPdfGroups = [];
+      let wordCells = '';
+      for (let j = 0; j < 3; j++) {
+        const item = groupItems[j];
+        if (item) {
+          const zhText = item.pos ? `${item.pos} ${item.meaning}` : item.meaning;
+          wordCells += `<td class="col-en" style="${tdEnStyle}">${escapeHtml(item.word)}</td><td class="col-zh" style="${tdZhStyle}">${escapeHtml(zhText)}</td>`;
+        } else {
+          wordCells += `<td class="col-en" style="${tdEnStyle}"></td><td class="col-zh" style="${tdZhStyle}"></td>`;
+        }
+      }
+
+      const cls = isPageTwoStart ? 'pdf-group pdf-page-break' : 'pdf-group';
+      return `
+        <tbody class="${cls}" style="break-inside:avoid;page-break-inside:avoid;">
+          <tr>${wordCells}</tr>
+          <tr><td colspan="6" class="pdf-sentence-en" style="${tdSentEnStyle}">${ex && ex.en ? escapeHtml(ex.en) : '&nbsp;'}</td></tr>
+          <tr><td colspan="6" class="pdf-sentence-zh" style="${tdSentZhStyle}">${ex && ex.zh ? escapeHtml(ex.zh) : '&nbsp;'}</td></tr>
+        </tbody>
+      `;
+    }
+
+    function buildPdfTableHtml(top90) {
+      const arranged = loadPdfArrangedGroups();
       let groupsHtml = '';
 
-      // Up to 15 groups (3 words per group = 45 words per page)
-      for (let g = 0; g < 15; g++) {
-        const offset = g * 3;
-        const groupItems = [items[offset], items[offset + 1], items[offset + 2]];
-        if (!groupItems[0]) break;
-
-        currentPdfGroups.push(groupItems);
-        const key = getGroupKey(groupItems);
-        const ex = groupExamples[key] || { en: '', zh: '' };
-
-        let wordCells = '';
-        for (let j = 0; j < 3; j++) {
-          const item = groupItems[j];
-          if (item) {
-            const zhText = item.pos ? `${item.pos} ${item.meaning}` : item.meaning;
-            wordCells += `<td class="col-en" style="${tdEnStyle}">${escapeHtml(item.word)}</td><td class="col-zh" style="${tdZhStyle}">${escapeHtml(zhText)}</td>`;
-          } else {
-            wordCells += `<td class="col-en" style="${tdEnStyle}"></td><td class="col-zh" style="${tdZhStyle}"></td>`;
-          }
+      if (arranged && arranged.length > 0) {
+        const wordMap = new Map(state.words.map((w) => [w.word.trim().toLowerCase(), w]));
+        arranged.slice(0, 30).forEach((grp, gIdx) => {
+          const groupItems = (grp.words || []).map((wStr) => {
+            const found = wordMap.get(String(wStr || '').trim().toLowerCase());
+            return found || (wStr ? { word: wStr, pos: '', meaning: '' } : null);
+          });
+          groupsHtml += renderPdfGroupTbody(groupItems, { en: grp.en, zh: grp.zh }, gIdx === 15);
+        });
+      } else {
+        // Default: top 90 words in 30 groups (15 groups per A4 page)
+        for (let g = 0; g < 30; g++) {
+          const offset = g * 3;
+          const groupItems = [top90[offset], top90[offset + 1], top90[offset + 2]];
+          if (!groupItems[0]) break;
+          groupsHtml += renderPdfGroupTbody(groupItems, null, g === 15);
         }
-
-        groupsHtml += `
-          <tbody class="pdf-group" style="break-inside:avoid;page-break-inside:avoid;">
-            <tr>${wordCells}</tr>
-            <tr><td colspan="6" class="pdf-sentence-en" style="${tdSentEnStyle}">${ex.en ? escapeHtml(ex.en) : '&nbsp;'}</td></tr>
-            <tr><td colspan="6" class="pdf-sentence-zh" style="${tdSentZhStyle}">${ex.zh ? escapeHtml(ex.zh) : '&nbsp;'}</td></tr>
-          </tbody>
-        `;
       }
 
       return `
@@ -1249,13 +1255,13 @@
 
     function refreshPdfPreview() {
       const now = Date.now();
-      const sorted = SRS.sortByUrgency(state.words, now).slice(0, 45);
-      const html = buildPdfTableHtml(sorted);
+      currentPdfTop90 = SRS.sortByUrgency(state.words, now).slice(0, 90);
+      const html = buildPdfTableHtml(currentPdfTop90);
       document.getElementById('print-sheet').innerHTML = html;
       document.getElementById('pdf-preview-body').innerHTML = html;
     }
 
-    // Export / Print PDF: 15 groups (45 words) with 3-word example sentence + translation
+    // Export / Print PDF: up to 30 groups (90 words / 2 A4 pages)
     document.getElementById('btn-export-backup').addEventListener('click', () => {
       if (!state.words.length) {
         showToast('目前字庫中沒有單字可以匯出');
@@ -1266,23 +1272,20 @@
     });
 
     document.getElementById('btn-copy-pdf-prompt').addEventListener('click', async () => {
-      if (!currentPdfGroups.length) {
-        showToast('目前沒有可造句的單字分組');
+      if (!currentPdfTop90.length) {
+        showToast('目前沒有可造句的單字');
         return;
       }
-      const groupLines = currentPdfGroups.map((grp, idx) => {
-        const wordsDesc = grp
-          .filter(Boolean)
-          .map((w) => `${w.word}${w.pos ? ' (' + w.pos + ')' : ''} ${w.meaning}`)
-          .join(' / ');
-        return `${idx + 1} | ${wordsDesc}`;
-      }).join('\n');
+      const wordListLines = currentPdfTop90
+        .map((w, idx) => `${idx + 1}. ${w.word}${w.pos ? ' (' + w.pos + ')' : ''} - ${w.meaning}`)
+        .join('\n');
 
-      const promptText = `請為以下 ${currentPdfGroups.length} 組英文單字，每一組造「1 個自然通順的英文例句」，句子中必須同時包含該組的所有英文單字（可依文法調整時態或單複數），並附上繁體中文翻譯。\n請嚴格遵守以下輸出格式，不要加入多餘說明或 Markdown 符號，每一行一組，使用半形直線符號「|」分隔三個欄位：\n\n組別編號 | 包含該組三個單字的英文例句 | 繁體中文翻譯\n\n輸出範例：\n1 | Although the crisis seemed inevitable, our resilient team managed to allocate resources wisely. | 雖然危機看似不可避免，但我們堅韌的團隊仍設法明智地分配資源。\n\n單字分組清單：\n${groupLines}`;
+      const groupCount = Math.ceil(currentPdfTop90.length / 3);
+      const promptText = `以下是需要複習的 ${currentPdfTop90.length} 個英文單字。請你「自由重新排列與分組」，每 3 個單字配成一組（共 ${groupCount} 組，盡量挑選語意關聯或容易串聯的 3 個單字放同一組，每個單字只使用一次且不要遺漏）。\n\n接著為每一組造「1 個自然通順的英文例句」，句子中必須同時包含該組的全部 3 個單字（可依文法調整時態或單複數），並附上繁體中文翻譯。\n\n請嚴格遵守以下輸出格式，不要加入多餘說明、編號或 Markdown 符號，每一行一組，使用半形直線符號「|」分隔五個欄位：\n\n英文單字1 | 英文單字2 | 英文單字3 | 包含這三個單字的英文例句 | 繁體中文翻譯\n\n輸出範例：\ninevitable | resilient | allocate | Although the crisis seemed inevitable, our resilient team managed to allocate resources wisely. | 雖然危機看似不可避免，但我們堅韌的團隊仍設法明智地分配資源。\n\n待分組造句單字清單（共 ${currentPdfTop90.length} 個）：\n${wordListLines}`;
 
       try {
         await navigator.clipboard.writeText(promptText);
-        showToast(`已複製 ${currentPdfGroups.length} 組 AI 三字造句提示詞！`);
+        showToast(`已複製 ${currentPdfTop90.length} 字 AI 自由分組造句提示詞！`);
       } catch (_) {
         showToast('複製失敗，請確認瀏覽器剪貼簿權限');
       }
@@ -1295,57 +1298,41 @@
     document.getElementById('btn-apply-pdf-examples').addEventListener('click', () => {
       const raw = document.getElementById('pdf-example-input').value.trim();
       if (!raw) {
-        showToast('請先貼上 AI 回傳的例句內容');
+        showToast('請先貼上 AI 回傳的結果');
         return;
       }
-      const map = loadGroupExamplesMap();
-      let applied = 0;
-      let fallbackIdx = 0;
 
+      const arranged = [];
       raw.split(/\r?\n/).forEach((line) => {
-        const cleaned = line.trim().replace(/^[-*•]\s+/, '');
+        const cleaned = line.trim().replace(/^[\d]+[.)、\s]+/, '').replace(/^[-*•]\s+/, '');
         if (!cleaned || !cleaned.includes('|')) return;
         const parts = cleaned.replace(/^\|+|\|+$/g, '').split('|').map((s) => s.trim());
 
-        let groupIdx = -1;
-        let en = '';
-        let zh = '';
-
-        if (parts.length >= 3 && /^\d+$/.test(parts[0])) {
-          groupIdx = parseInt(parts[0], 10) - 1;
-          en = parts[1];
-          zh = parts.slice(2).join(' ');
-        } else if (parts.length >= 2) {
-          groupIdx = fallbackIdx++;
-          en = parts[0];
-          zh = parts.slice(1).join(' ');
-        }
-
-        if (groupIdx >= 0 && groupIdx < currentPdfGroups.length && en && zh) {
-          const key = getGroupKey(currentPdfGroups[groupIdx]);
-          if (key) {
-            map[key] = { en, zh };
-            applied++;
-          }
+        if (parts.length >= 5 && parts[0] && parts[3] && parts[4]) {
+          arranged.push({
+            words: [parts[0], parts[1], parts[2]],
+            en: parts[3],
+            zh: parts.slice(4).join(' ')
+          });
         }
       });
 
-      if (!applied) {
-        showToast('未解析到有效例句，請確認格式為：組別 | 英文例句 | 中文翻譯');
+      if (!arranged.length) {
+        showToast('未解析到有效格式，請確認每行格式為：英文1 | 英文2 | 英文3 | 英文例句 | 中文翻譯');
         return;
       }
 
-      saveGroupExamplesMap(map);
+      savePdfArrangedGroups(arranged.slice(0, 30));
       document.getElementById('pdf-example-input').value = '';
       document.getElementById('pdf-example-box').classList.add('hidden');
       refreshPdfPreview();
-      showToast(`已套用 ${applied} 組例句到預覽表！`);
+      showToast(`已套用 ${Math.min(30, arranged.length)} 組 AI 分組與例句！`);
     });
 
     document.getElementById('btn-clear-pdf-examples').addEventListener('click', () => {
-      localStorage.removeItem(GROUP_EXAMPLES_KEY);
+      localStorage.removeItem(PDF_ARRANGED_KEY);
       refreshPdfPreview();
-      showToast('已清除所有列印例句');
+      showToast('已清除並恢復預設排序');
     });
 
     document.getElementById('btn-pdf-system-print').addEventListener('click', () => {
