@@ -47,8 +47,50 @@ inevitable | adj. | 不可避免的`;
     return { pos: '', meaning: text };
   }
 
+  function parseCsvLine(line) {
+    const out = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          cur += '"';
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === ',' && !inQuotes) {
+        out.push(cur);
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur);
+    return out;
+  }
+
+  function looksLikePos(str) {
+    const s = String(str || '').trim();
+    if (!s || s.length > 24) return false;
+    return /^(n|v|vt|vi|adj|adv|prep|conj|pron|int|interj|art|aux|phr|num|det)\b\.?/i.test(s)
+      || /^(名詞|動詞|及物動詞|不及物動詞|形容詞|副詞|介系詞|連接詞|代名詞|感嘆詞|片語)$/.test(s);
+  }
+
+  function detectHeaderMapping(cells) {
+    const lower = cells.map((c) => String(c || '').trim().toLowerCase());
+    const idxWord = lower.findIndex((c) => /^(英文|單字|英文單字|word|english|en|vocab|vocabulary)$/.test(c));
+    const idxPos = lower.findIndex((c) => /^(詞性|pos|part of speech|part_of_speech)$/.test(c));
+    const idxMeaning = lower.findIndex((c) => /^(中文|意思|中文意思|釋義|翻譯|meaning|chinese|zh|definition|def)$/.test(c));
+    if (idxWord !== -1 && idxMeaning !== -1) {
+      return { idxWord, idxPos, idxMeaning };
+    }
+    return null;
+  }
+
   function parseVocabularyInput(rawText) {
-    const text = String(rawText || '').trim();
+    const text = String(rawText || '').replace(/^\uFEFF/, '').trim();
     if (!text) return [];
 
     // Try JSON array first
@@ -71,13 +113,13 @@ inevitable | adj. | 不可避免的`;
 
     const lines = text.split(/\r?\n/);
     const results = [];
+    let headerMap = null;
 
     for (const rawLine of lines) {
       const line = rawLine.trim();
       if (!line) continue;
-      // Skip markdown table dividers or headers
+      // Skip markdown table dividers
       if (/^\|?[\s:-]+\|/.test(line) && !/[a-zA-Z]/.test(line)) continue;
-      if (/^(英文|word|english)\s*[|,\t]/i.test(line)) continue;
 
       let parts = [];
       if (line.includes('|')) {
@@ -85,7 +127,7 @@ inevitable | adj. | 不可避免的`;
       } else if (line.includes('\t')) {
         parts = line.split('\t').map(cleanCell);
       } else if (line.includes(',')) {
-        parts = line.split(',').map(cleanCell);
+        parts = parseCsvLine(line).map(cleanCell);
       } else {
         // Try "word - pos meaning" or "word : pos meaning"
         const dashMatch = line.match(/^([a-zA-Z][a-zA-Z\s'-]{0,40}?)\s*[-–—:：]\s*(.+)$/);
@@ -94,10 +136,42 @@ inevitable | adj. | 不可避免的`;
         }
       }
 
+      // Check header row once
+      if (!results.length && !headerMap && parts.length >= 2) {
+        const detected = detectHeaderMapping(parts);
+        if (detected) {
+          headerMap = detected;
+          continue;
+        }
+        if (/^(英文|單字|word|english)$/i.test(parts[0])) continue;
+      }
+
+      if (headerMap && parts.length >= 2) {
+        const word = parts[headerMap.idxWord] || '';
+        const pos = headerMap.idxPos !== -1 ? (parts[headerMap.idxPos] || '') : '';
+        const meaning = parts[headerMap.idxMeaning] || '';
+        if (word && meaning) {
+          results.push({ word, pos, meaning });
+          continue;
+        }
+      }
+
+      // If first column is just a row index number (e.g. Google Sheets row #) and there are 4+ columns
+      if (parts.length >= 4 && /^\d+$/.test(parts[0])) {
+        parts = parts.slice(1);
+      }
+
       if (parts.length >= 3) {
         const word = parts[0];
-        const pos = parts[1];
-        const meaning = parts.slice(2).join('、');
+        let pos = parts[1];
+        let meaning = parts.slice(2).join('、');
+
+        // Auto-detect "英文 | 中文 | 詞性" order
+        if (!looksLikePos(parts[1]) && looksLikePos(parts[2])) {
+          meaning = parts[1];
+          pos = parts[2];
+        }
+
         if (word && meaning) {
           results.push({ word, pos, meaning });
         }

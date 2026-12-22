@@ -13,6 +13,7 @@ import {
   doc,
   setDoc,
   deleteDoc,
+  writeBatch,
   onSnapshot
 } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js';
 
@@ -207,8 +208,21 @@ async function saveWordToCloud(wordObj) {
 }
 
 async function syncWordsToCloud(wordsArr) {
-  if (!currentUser || !db || !Array.isArray(wordsArr)) return;
-  await Promise.all(wordsArr.map((w) => saveWordToCloud(w)));
+  if (!currentUser || !db || !Array.isArray(wordsArr) || !wordsArr.length) return;
+  const BATCH_LIMIT = 450;
+  for (let i = 0; i < wordsArr.length; i += BATCH_LIMIT) {
+    const chunk = wordsArr.slice(i, i + BATCH_LIMIT);
+    const batch = writeBatch(db);
+    chunk.forEach((w) => {
+      const clean = sanitizeWordDoc(w);
+      batch.set(doc(db, 'users', currentUser.uid, 'words', clean.id), clean, { merge: true });
+    });
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `users/${currentUser.uid}/words`);
+    }
+  }
 }
 
 async function deleteWordFromCloud(wordId) {
@@ -224,7 +238,19 @@ async function deleteWordFromCloud(wordId) {
 async function clearAllWordsFromCloud() {
   if (!currentUser || !db) return;
   const ids = Array.from(cloudWordIds);
-  await Promise.all(ids.map((id) => deleteWordFromCloud(id)));
+  const BATCH_LIMIT = 450;
+  for (let i = 0; i < ids.length; i += BATCH_LIMIT) {
+    const chunk = ids.slice(i, i + BATCH_LIMIT);
+    const batch = writeBatch(db);
+    chunk.forEach((id) => {
+      batch.delete(doc(db, 'users', currentUser.uid, 'words', id));
+    });
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `users/${currentUser.uid}/words`);
+    }
+  }
 }
 
 function startExamplesListener(uid) {

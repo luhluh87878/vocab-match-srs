@@ -599,17 +599,23 @@
 
     const existingWords = new Set(state.words.map((w) => w.word.toLowerCase()));
     let dupCount = 0;
+    const PREVIEW_MAX = 50;
+    const frag = document.createDocumentFragment();
 
-    parsed.forEach((item) => {
+    parsed.forEach((item, idx) => {
       const isDup = existingWords.has(item.word.toLowerCase());
       if (isDup) dupCount++;
-      const row = document.createElement('div');
-      row.className = 'preview-item';
-      row.innerHTML = `<strong>${escapeHtml(item.word)}</strong> <span class="pos-tag">${escapeHtml(item.pos || '—')}</span> <span>${escapeHtml(item.meaning)}</span>${isDup ? '<span class="muted-text">(已存在)</span>' : ''}`;
-      previewList.appendChild(row);
+      if (idx < PREVIEW_MAX) {
+        const row = document.createElement('div');
+        row.className = 'preview-item';
+        row.innerHTML = `<strong>${escapeHtml(item.word)}</strong> <span class="pos-tag">${escapeHtml(item.pos || '—')}</span> <span>${escapeHtml(item.meaning)}</span>${isDup ? '<span class="muted-text">(已存在)</span>' : ''}`;
+        frag.appendChild(row);
+      }
     });
+    previewList.appendChild(frag);
 
-    countText.textContent = `解析成功：${parsed.length} 筆`;
+    const previewNote = parsed.length > PREVIEW_MAX ? `（預覽前 ${PREVIEW_MAX} 筆）` : '';
+    countText.textContent = `解析成功：${parsed.length} 筆${previewNote}`;
     dupText.textContent = dupCount > 0 ? `其中 ${dupCount} 筆已存在字庫中（將略過重複）` : '';
     return parsed;
   }
@@ -622,20 +628,22 @@
     }
 
     const existingWords = new Set(state.words.map((w) => w.word.toLowerCase()));
-    let added = 0;
+    const addedWords = [];
     const now = Date.now();
 
     parsed.forEach((item, idx) => {
-      if (!existingWords.has(item.word.toLowerCase())) {
-        state.words.push(SRS.createWordRecord(item.word, item.pos, item.meaning, now + idx));
-        existingWords.add(item.word.toLowerCase());
-        added++;
+      const key = item.word.toLowerCase();
+      if (!existingWords.has(key)) {
+        const rec = SRS.createWordRecord(item.word, item.pos, item.meaning, now + idx);
+        state.words.push(rec);
+        addedWords.push(rec);
+        existingWords.add(key);
       }
     });
 
-    saveWords();
-    showToast(`成功匯入 ${added} 筆新單字！`);
-    if (added > 0) {
+    saveWords(addedWords);
+    showToast(`成功匯入 ${addedWords.length} 筆新單字！`);
+    if (addedWords.length > 0) {
       document.getElementById('import-raw-text').value = '';
       document.getElementById('import-preview-box').classList.add('hidden');
       startQuizRound();
