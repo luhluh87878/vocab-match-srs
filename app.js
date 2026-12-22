@@ -386,15 +386,7 @@
     if (side === 'en') {
       chip.textContent = item.word;
     } else {
-      if (item.pos) {
-        const posSpan = document.createElement('span');
-        posSpan.className = 'pos-tag';
-        posSpan.textContent = item.pos;
-        chip.appendChild(posSpan);
-      }
-      const meaningSpan = document.createElement('span');
-      meaningSpan.textContent = item.meaning;
-      chip.appendChild(meaningSpan);
+      chip.textContent = item.meaning;
     }
 
     chip.addEventListener('click', (e) => {
@@ -682,11 +674,11 @@
     const dirEl = document.getElementById('mcq-q-direction');
     const promptEl = document.getElementById('mcq-q-prompt');
     if (dir === 'en-to-zh') {
-      dirEl.textContent = '看英文，選出正確的詞性與中文';
+      dirEl.textContent = '看英文，選出正確的中文意思';
       promptEl.textContent = current.word;
     } else {
-      dirEl.textContent = '看詞性與中文，選出正確的英文單字';
-      promptEl.textContent = `${current.pos ? current.pos + ' ' : ''}${current.meaning}`;
+      dirEl.textContent = '看中文，選出正確的英文單字';
+      promptEl.textContent = current.meaning;
     }
 
     // Build 4 options (1 correct + up to 3 distractors)
@@ -702,9 +694,7 @@
       btn.className = 'mcq-option';
       btn.dataset.id = opt.id;
 
-      const labelText = dir === 'en-to-zh'
-        ? `${opt.pos ? opt.pos + ' ' : ''}${opt.meaning}`
-        : opt.word;
+      const labelText = dir === 'en-to-zh' ? opt.meaning : opt.word;
 
       btn.innerHTML = `<span class="mcq-option-key">${keys[i]}</span><span>${escapeHtml(labelText)}</span>`;
       btn.addEventListener('click', () => handleMcqAnswer(opt.id, current.id, btn));
