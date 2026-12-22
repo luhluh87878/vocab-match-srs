@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261220a" />
+  <link rel="stylesheet" href="styles.css?v=20261222b" />
 </head>
 <body>
   <div class="app-shell">
@@ -66,19 +66,19 @@
       <section id="tab-quiz" class="tab-panel active" aria-labelledby="quiz-heading">
         <div class="quiz-toolbar card">
           <div class="quiz-meta">
-            <h2 id="quiz-heading" class="section-title">雙欄單字配對</h2>
+            <h2 id="quiz-heading" class="section-title">雙欄即時配對</h2>
             <p class="muted-text" id="quiz-schedule-summary">
-              由遺忘曲線排定本次題目
+              由遺忘曲線排定題目
             </p>
           </div>
           <div class="quiz-controls">
             <label class="inline-field">
-              <span>每輪題數</span>
+              <span>畫面組數</span>
               <select id="select-quiz-size">
-                <option value="4">4 題</option>
-                <option value="6" selected>6 題</option>
-                <option value="8">8 題</option>
-                <option value="10">10 題</option>
+                <option value="4">4 組</option>
+                <option value="6" selected>6 組</option>
+                <option value="8">8 組</option>
+                <option value="10">10 組</option>
               </select>
             </label>
             <label class="inline-field">
@@ -95,8 +95,8 @@
         </div>
 
         <div class="quiz-hint-bar">
-          <span>操作方式：<strong>拖曳</strong>或<strong>點擊</strong>卡片放進中間空白欄位。左欄放<strong>英文</strong>，右欄放<strong>詞性與中文</strong>，同一列左右配對正確就算答對！</span>
-          <button class="btn-link" id="btn-clear-slots" type="button">清空已填欄位</button>
+          <span>點左邊<strong>英文</strong>一下、右邊<strong>詞性中文</strong>一下即可配對！對了變暗顯示綠框，集滿 <strong>3 組</strong> 自動換新題；錯了閃紅框並記入遺忘曲線。</span>
+          <span class="pill" id="quiz-session-stats">已配對 0 組 · 答錯 0 次</span>
         </div>
 
         <!-- 空白狀態提示 -->
@@ -109,46 +109,23 @@
           </div>
         </div>
 
-        <!-- 三欄配對主舞台：左(英文池) | 中(兩列空白欄位) | 右(詞性中文池) -->
-        <div id="quiz-arena" class="quiz-arena">
-          <aside class="pool-panel card" aria-label="英文單字池">
+        <!-- 雙欄即時配對主舞台：左(英文) | 右(詞性中文) -->
+        <div id="quiz-arena" class="quiz-arena quiz-arena-two-col">
+          <section class="pool-panel card" aria-label="英文單字">
             <div class="pool-header">
               <h3>英文單字</h3>
               <span class="pill" id="en-pool-count">0</span>
             </div>
             <div id="en-pool" class="chip-pool" data-pool="en"></div>
-          </aside>
-
-          <section class="slots-panel card" aria-label="中間配對空白欄位">
-            <div class="slots-header">
-              <div class="col-label">左欄：英文</div>
-              <div class="col-label">右欄：詞性 ＋ 中文</div>
-            </div>
-            <div id="pair-slots" class="pair-slots"></div>
-
-            <div class="slots-footer">
-              <div id="quiz-result-banner" class="result-banner hidden" role="status"></div>
-              <div class="submit-actions">
-                <button class="btn btn-primary btn-lg" id="btn-check-answers" type="button">
-                  送出批改
-                </button>
-                <button class="btn btn-secondary btn-lg hidden" id="btn-retry-wrong" type="button">
-                  只重練錯題
-                </button>
-                <button class="btn btn-primary btn-lg hidden" id="btn-next-round" type="button">
-                  下一輪（依遺忘曲線）
-                </button>
-              </div>
-            </div>
           </section>
 
-          <aside class="pool-panel card" aria-label="詞性與中文意思池">
+          <section class="pool-panel card" aria-label="詞性與中文意思">
             <div class="pool-header">
               <h3>詞性與中文</h3>
               <span class="pill" id="zh-pool-count">0</span>
             </div>
             <div id="zh-pool" class="chip-pool" data-pool="zh"></div>
-          </aside>
+          </section>
         </div>
       </section>
 
@@ -475,9 +452,9 @@
 
   <section id="print-sheet" class="print-only" aria-hidden="true"></section>
 
-  <script src="srs.js?v=20261222a"></script>
-  <script src="parser.js?v=20261222a"></script>
-  <script src="app.js?v=20261222a"></script>
-  <script type="module" src="firebase-sync.js?v=20261222a"></script>
+  <script src="srs.js?v=20261222b"></script>
+  <script src="parser.js?v=20261222b"></script>
+  <script src="app.js?v=20261222b"></script>
+  <script type="module" src="firebase-sync.js?v=20261222b"></script>
 </body>
 </html>

@@ -330,11 +330,11 @@ select:focus, input:focus, textarea:focus {
   gap: 10px;
 }
 
-/* 3-column Quiz Arena */
+/* 2-column Instant Quiz Arena */
 .quiz-arena {
   display: grid;
-  grid-template-columns: 240px 1fr 270px;
-  gap: 16px;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
   align-items: start;
 }
 
@@ -378,18 +378,20 @@ select:focus, input:focus, textarea:focus {
   background: var(--surface);
   border: 1.5px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 10px 12px;
-  cursor: grab;
+  padding: 11px 12px;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
   user-select: none;
   transition: all 0.14s ease;
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
+  font-size: 14.5px;
   box-shadow: var(--shadow-sm);
 }
 
-.word-chip:hover {
+.word-chip:hover:not(.matched) {
   border-color: var(--border-strong);
   transform: translateY(-1px);
 }
@@ -400,8 +402,29 @@ select:focus, input:focus, textarea:focus {
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
 }
 
-.word-chip.dragging {
-  opacity: 0.45;
+.word-chip.matched {
+  border-color: var(--green);
+  background: var(--green-soft);
+  color: #166534;
+  opacity: 0.48;
+  cursor: default;
+  pointer-events: none;
+  transform: none;
+  box-shadow: none;
+}
+
+@keyframes chipShake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-4px); }
+  75% { transform: translateX(4px); }
+}
+
+.word-chip.flash-wrong {
+  border-color: var(--red) !important;
+  background: var(--red-soft) !important;
+  color: var(--red) !important;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.16);
+  animation: chipShake 0.28s ease;
 }
 
 .word-chip.en-chip {
@@ -916,12 +939,15 @@ textarea {
 /* Responsive */
 @media (max-width: 980px) {
   .quiz-arena {
-    grid-template-columns: 1fr;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
   }
-  .chip-pool {
-    flex-direction: row;
-    flex-wrap: wrap;
-    min-height: auto;
+  .pool-panel {
+    padding: 10px;
+  }
+  .word-chip {
+    padding: 9px 10px;
+    font-size: 13.5px;
   }
   .two-col-grid {
     grid-template-columns: 1fr;

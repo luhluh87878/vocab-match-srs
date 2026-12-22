@@ -39,12 +39,16 @@
     words: [],
     activeTab: 'quiz',
     quiz: {
-      items: [],          // current round word objects
-      enPool: [],         // remaining English item IDs in left pool
-      zhPool: [],         // remaining ZH item IDs in right pool
-      slots: [],          // [{ enId: string|null, zhId: string|null }]
+      items: [],          // currently visible word objects
+      boardEn: [],        // [{ id, matched }]
+      boardZh: [],        // [{ id, matched }]
       selected: null,     // { side: 'en'|'zh', id: string }
-      checked: false,
+      matchedBatchIds: [],
+      sessionWrongMap: {},
+      sessionMatchedCount: 0,
+      sessionWrongCount: 0,
+      lastActionAt: null,
+      isReplacing: false,
       scheduleInfo: { dueCount: 0, newCount: 0, fillerCount: 0 }
     },
     mcq: {
@@ -133,38 +137,25 @@
     }
   }
 
-  // ---------- Quiz Logic ----------
-  function startQuizRound(customItems = null) {
+  // ---------- Quiz Logic (2-Column Instant Matching) ----------
+  function startQuizRound() {
     const size = parseInt(document.getElementById('select-quiz-size').value, 10) || 6;
     const mode = document.getElementById('select-quiz-mode').value;
 
-    let selected = [];
-    let info = { dueCount: 0, newCount: 0, fillerCount: 0 };
-
-    if (customItems && customItems.length > 0) {
-      selected = customItems.slice(0, size);
-      info.dueCount = selected.length;
-    } else {
-      const res = SRS.selectQuizWords(state.words, size, mode);
-      selected = res.selected;
-      info = { dueCount: res.dueCount, newCount: res.newCount, fillerCount: res.fillerCount };
-    }
+    const res = SRS.selectQuizWords(state.words, size, mode);
+    const selected = res.selected;
+    const info = { dueCount: res.dueCount, newCount: res.newCount, fillerCount: res.fillerCount };
 
     state.quiz.items = selected;
-    state.quiz.enPool = shuffle(selected.map((w) => w.id));
-    state.quiz.zhPool = shuffle(selected.map((w) => w.id));
-    state.quiz.slots = selected.map(() => ({
-      enId: null,
-      zhId: null,
-      completedAt: null,
-      lastActionDeltaMs: 0,
-      editCount: 0,
-      eval: null
-    }));
+    state.quiz.boardEn = shuffle(selected).map((w) => ({ id: w.id, matched: false }));
+    state.quiz.boardZh = shuffle(selected).map((w) => ({ id: w.id, matched: false }));
     state.quiz.selected = null;
-    state.quiz.checked = false;
-    state.quiz.firstInteractionAt = null;
-    state.quiz.lastActionAt = null;
+    state.quiz.matchedBatchIds = [];
+    state.quiz.sessionWrongMap = {};
+    state.quiz.sessionMatchedCount = 0;
+    state.quiz.sessionWrongCount = 0;
+    state.quiz.lastActionAt = Date.now();
+    state.quiz.isReplacing = false;
     state.quiz.scheduleInfo = info;
 
     renderQuiz();
@@ -180,200 +171,173 @@
     const left = getWordById(enId);
     const right = getWordById(zhId);
     if (!left || !right) return false;
-    // Also accept identical word or identical meaning in case of duplicate entries
     return (
       left.word.toLowerCase() === right.word.toLowerCase() &&
       left.meaning === right.meaning
     );
   }
 
-  function placeCardInSlot(side, cardId, slotIndex) {
-    if (state.quiz.checked) return;
-    const slot = state.quiz.slots[slotIndex];
-    if (!slot) return;
+  function flashWrongChips(enId, zhId) {
+    const enEl = document.querySelector(`#en-pool .word-chip[data-id="${CSS.escape(enId)}"]`);
+    const zhEl = document.querySelector(`#zh-pool .word-chip[data-id="${CSS.escape(zhId)}"]`);
+    [enEl, zhEl].forEach((el) => {
+      if (!el) return;
+      el.classList.remove('flash-wrong');
+      void el.offsetWidth; // trigger reflow for animation replay
+      el.classList.add('flash-wrong');
+      setTimeout(() => {
+        el.classList.remove('flash-wrong');
+      }, 450);
+    });
+  }
 
-    const now = Date.now();
-    if (!state.quiz.firstInteractionAt) {
-      state.quiz.firstInteractionAt = now;
-    }
+  function replenishMatchedPairs() {
+    const mode = document.getElementById('select-quiz-mode').value;
+    const size = parseInt(document.getElementById('select-quiz-size').value, 10) || 6;
 
-    const poolKey = side === 'en' ? 'enPool' : 'zhPool';
-    const slotKey = side === 'en' ? 'enId' : 'zhId';
+    const unmatchedIds = new Set(
+      state.quiz.boardEn.filter((c) => !c.matched).map((c) => c.id)
+    );
+    const availableWords = state.words.filter((w) => !unmatchedIds.has(w.id));
+    const needCount = state.quiz.matchedBatchIds.length;
+    const res = SRS.selectQuizWords(availableWords, needCount, mode);
+    const nextWords = res.selected;
 
-    // Remove card from pool or any previous slot
-    state.quiz[poolKey] = state.quiz[poolKey].filter((id) => id !== cardId);
-    state.quiz.slots.forEach((s) => {
-      if (s[slotKey] === cardId) {
-        if (s.completedAt) s.editCount = (s.editCount || 0) + 1;
-        s[slotKey] = null;
-        s.completedAt = null;
+    // Shuffle new words independently for left and right vacated positions
+    const newEnIds = shuffle(nextWords.map((w) => w.id));
+    const newZhIds = shuffle(nextWords.map((w) => w.id));
+
+    let enIdx = 0;
+    const nextBoardEn = [];
+    state.quiz.boardEn.forEach((entry) => {
+      if (!entry.matched) {
+        nextBoardEn.push(entry);
+      } else if (enIdx < newEnIds.length) {
+        nextBoardEn.push({ id: newEnIds[enIdx++], matched: false });
       }
     });
 
-    // If target slot already had a card, return it to pool and count as edit
-    if (slot[slotKey]) {
-      state.quiz[poolKey].push(slot[slotKey]);
-      slot.editCount = (slot.editCount || 0) + 1;
-    }
+    let zhIdx = 0;
+    const nextBoardZh = [];
+    state.quiz.boardZh.forEach((entry) => {
+      if (!entry.matched) {
+        nextBoardZh.push(entry);
+      } else if (zhIdx < newZhIds.length) {
+        nextBoardZh.push({ id: newZhIds[zhIdx++], matched: false });
+      }
+    });
 
-    slot[slotKey] = cardId;
-    if (slot.enId && slot.zhId) {
-      const prevTime = state.quiz.lastActionAt || state.quiz.firstInteractionAt || now;
-      slot.lastActionDeltaMs = Math.max(0, now - prevTime);
-      slot.completedAt = now;
+    // If board became completely empty in due_only/weak mode, try refilling from scratch
+    if (nextBoardEn.length === 0) {
+      const fresh = SRS.selectQuizWords(state.words, size, mode);
+      if (fresh.selected.length > 0) {
+        state.quiz.items = fresh.selected;
+        state.quiz.boardEn = shuffle(fresh.selected).map((w) => ({ id: w.id, matched: false }));
+        state.quiz.boardZh = shuffle(fresh.selected).map((w) => ({ id: w.id, matched: false }));
+      } else {
+        state.quiz.items = [];
+        state.quiz.boardEn = [];
+        state.quiz.boardZh = [];
+      }
     } else {
-      slot.completedAt = null;
+      state.quiz.boardEn = nextBoardEn;
+      state.quiz.boardZh = nextBoardZh;
+      state.quiz.items = nextBoardEn.map((e) => getWordById(e.id)).filter(Boolean);
     }
 
-    state.quiz.lastActionAt = now;
+    state.quiz.matchedBatchIds = [];
     state.quiz.selected = null;
+    state.quiz.isReplacing = false;
+    state.quiz.lastActionAt = Date.now();
     renderQuiz();
   }
 
-  function returnSlotToPool(side, slotIndex) {
-    if (state.quiz.checked) return;
-    const slot = state.quiz.slots[slotIndex];
-    if (!slot) return;
-    const slotKey = side === 'en' ? 'enId' : 'zhId';
-    const poolKey = side === 'en' ? 'enPool' : 'zhPool';
-    if (slot[slotKey]) {
-      if (slot.completedAt) {
-        slot.editCount = (slot.editCount || 0) + 1;
-      }
-      state.quiz[poolKey].push(slot[slotKey]);
-      slot[slotKey] = null;
-      slot.completedAt = null;
-      state.quiz.lastActionAt = Date.now();
-      state.quiz.selected = null;
-      renderQuiz();
-    }
-  }
+  function handleBoardChipClick(side, cardId) {
+    if (state.quiz.isReplacing) return;
+    const board = side === 'en' ? state.quiz.boardEn : state.quiz.boardZh;
+    const targetEntry = board.find((c) => c.id === cardId);
+    if (!targetEntry || targetEntry.matched) return;
 
-  function handleChipClick(side, cardId) {
-    if (state.quiz.checked) return;
-    // Toggle selection; if user clicks a chip, they can click any slot, OR auto-place if already selected
-    if (state.quiz.selected && state.quiz.selected.side === side && state.quiz.selected.id === cardId) {
-      // Second click on same chip: auto-place into first empty slot of that side!
-      const slotKey = side === 'en' ? 'enId' : 'zhId';
-      const emptyIdx = state.quiz.slots.findIndex((s) => !s[slotKey]);
-      if (emptyIdx !== -1) {
-        placeCardInSlot(side, cardId, emptyIdx);
-        return;
-      }
-      state.quiz.selected = null;
-    } else {
+    const sel = state.quiz.selected;
+    if (!sel) {
       state.quiz.selected = { side, id: cardId };
-    }
-    renderQuiz();
-  }
-
-  function handleSlotClick(side, slotIndex) {
-    if (state.quiz.checked) return;
-    const slot = state.quiz.slots[slotIndex];
-    const slotKey = side === 'en' ? 'enId' : 'zhId';
-
-    if (state.quiz.selected && state.quiz.selected.side === side) {
-      placeCardInSlot(side, state.quiz.selected.id, slotIndex);
+      renderQuiz();
       return;
     }
 
-    // If no matching card selected and slot is filled, return card to pool
-    if (slot[slotKey]) {
-      returnSlotToPool(side, slotIndex);
+    if (sel.side === side) {
+      state.quiz.selected = sel.id === cardId ? null : { side, id: cardId };
+      renderQuiz();
       return;
     }
 
-    // Convenience: if slot is empty and nothing selected, do nothing or hint
-    showToast(side === 'en' ? '請先點選或拖曳一張「英文單字」卡片' : '請先點選或拖曳一張「詞性與中文」卡片');
-  }
-
-  function checkQuizAnswers() {
-    if (state.quiz.checked) return;
-    const incomplete = state.quiz.slots.some((s) => !s.enId || !s.zhId);
-    if (incomplete) {
-      showToast('請將所有左右空白欄位都配對填滿後再送出！');
-      return;
-    }
+    // Opposite sides selected -> grade immediately!
+    const enId = side === 'en' ? cardId : sel.id;
+    const zhId = side === 'zh' ? cardId : sel.id;
+    state.quiz.selected = null;
 
     const now = Date.now();
-    const total = state.quiz.slots.length;
-    let correctTotal = 0;
-    let hesitantTotal = 0;
-    const wrongWords = [];
-    const changedWords = [];
+    const ok = isPairMatch(enId, zhId);
+    const wordIdx = state.words.findIndex((w) => w.id === enId);
 
-    // Rank slots by completion timestamp ascending (1..N)
-    const ranked = state.quiz.slots
-      .map((slot, idx) => ({ idx, completedAt: slot.completedAt || now }))
-      .sort((a, b) => a.completedAt - b.completedAt);
-
-    const rankInfoByIdx = new Map();
-    ranked.forEach((entry, rankIdx) => {
-      const order = rankIdx + 1;
-      const slot = state.quiz.slots[entry.idx];
-      const deltaMs = rankIdx === 0
-        ? (slot.lastActionDeltaMs || 0)
-        : Math.max(0, (slot.completedAt || now) - (ranked[rankIdx - 1].completedAt || now));
-      rankInfoByIdx.set(entry.idx, { order, deltaMs });
-    });
-
-    state.quiz.slots.forEach((slot, slotIdx) => {
-      const ok = isPairMatch(slot.enId, slot.zhId);
-      const { order, deltaMs } = rankInfoByIdx.get(slotIdx) || { order: slotIdx + 1, deltaMs: 0 };
-      const secText = (deltaMs / 1000).toFixed(1) + 's';
-
-      let quality = 'wrong';
-      let reason = '';
-
-      if (ok) {
-        correctTotal++;
-        if (total >= 4 && order === total) {
-          quality = 'hesitant';
-          reason = `最後第 ${order} 順位（刪去法）`;
-        } else if ((slot.editCount || 0) > 0) {
-          quality = 'hesitant';
-          reason = `曾更換答案（第 ${order} 順位）`;
-        } else if (deltaMs > 6500) {
-          quality = 'hesitant';
-          reason = `思考較久 ${secText}（第 ${order} 順位）`;
-        } else if (total >= 5 && order === total - 1 && deltaMs > 4000) {
-          quality = 'hesitant';
-          reason = `倒數第 2 順位＋思考 ${secText}`;
-        } else {
-          quality = 'fluent';
-          reason = `第 ${order} 順位 · ${secText}`;
-        }
-        if (quality === 'hesitant') hesitantTotal++;
+    if (!ok) {
+      // Wrong: brief red border flash, keep both words on board, record error in SRS immediately
+      if (wordIdx !== -1) {
+        state.words[wordIdx] = SRS.recordAnswer(state.words[wordIdx], false, now);
+        saveWords([state.words[wordIdx]]);
       }
+      state.quiz.sessionWrongMap[enId] = (state.quiz.sessionWrongMap[enId] || 0) + 1;
+      state.quiz.sessionWrongCount++;
+      state.quiz.lastActionAt = now;
+      renderQuiz();
+      flashWrongChips(enId, zhId);
+      return;
+    }
 
-      slot.eval = { ok, quality, reason, order, deltaMs };
+    // Correct: mark both cards matched (dimmed + green border + unclickable)
+    const enEntry = state.quiz.boardEn.find((c) => c.id === enId);
+    const zhEntry = state.quiz.boardZh.find((c) => c.id === zhId);
+    if (enEntry) enEntry.matched = true;
+    if (zhEntry) zhEntry.matched = true;
+    state.quiz.matchedBatchIds.push(enId);
+    state.quiz.sessionMatchedCount++;
 
-      const idx = state.words.findIndex((w) => w.id === slot.enId);
-      if (idx !== -1) {
-        state.words[idx] = SRS.recordAnswer(state.words[idx], ok, now, { quality, reason });
-        changedWords.push(state.words[idx]);
-        if (!ok || quality === 'hesitant') wrongWords.push(state.words[idx]);
-      }
-    });
+    const deltaMs = state.quiz.lastActionAt ? Math.max(0, now - state.quiz.lastActionAt) : 0;
+    const hadMistake = (state.quiz.sessionWrongMap[enId] || 0) > 0;
+    const quality = (hadMistake || deltaMs > 6500) ? 'hesitant' : 'fluent';
 
-    state.quiz.checked = true;
-    state.quiz.wrongWords = wrongWords;
-    state.quiz.hesitantTotal = hesitantTotal;
-    saveWords(changedWords);
-    renderQuiz(correctTotal);
+    if (wordIdx !== -1) {
+      state.words[wordIdx] = SRS.recordAnswer(state.words[wordIdx], true, now, { quality });
+      saveWords([state.words[wordIdx]]);
+    }
+    state.quiz.lastActionAt = now;
+    renderQuiz();
+
+    // When 3 pairs (6 cards total) are matched on screen, replace them with 3 new pairs!
+    if (state.quiz.matchedBatchIds.length >= 3) {
+      state.quiz.isReplacing = true;
+      setTimeout(() => {
+        replenishMatchedPairs();
+      }, 280);
+    }
   }
 
-  function renderQuiz(checkedCorrectCount = null) {
+  function renderQuiz() {
     const emptyEl = document.getElementById('quiz-empty-state');
     const arenaEl = document.getElementById('quiz-arena');
     const summaryEl = document.getElementById('quiz-schedule-summary');
+    const statsEl = document.getElementById('quiz-session-stats');
 
-    const { items, enPool, zhPool, slots, selected, checked, scheduleInfo } = state.quiz;
+    const { boardEn, boardZh, selected, scheduleInfo, sessionMatchedCount, sessionWrongCount } = state.quiz;
 
-    if (!items.length) {
+    if (statsEl) {
+      statsEl.textContent = `已配對 ${sessionMatchedCount} 組 · 答錯 ${sessionWrongCount} 次`;
+    }
+
+    if (!boardEn.length) {
       arenaEl.classList.add('hidden');
       emptyEl.classList.remove('hidden');
-      summaryEl.textContent = '目前字庫中沒有符合條件的單字';
+      summaryEl.textContent = '目前沒有符合條件的待複習單字';
       return;
     }
 
@@ -384,107 +348,38 @@
     if (scheduleInfo.dueCount) parts.push(`到期複習 ${scheduleInfo.dueCount} 題`);
     if (scheduleInfo.newCount) parts.push(`新單字 ${scheduleInfo.newCount} 題`);
     if (scheduleInfo.fillerCount) parts.push(`加強練習 ${scheduleInfo.fillerCount} 題`);
-    summaryEl.textContent = `本次共 ${items.length} 題（${parts.join(' ＋ ')}）`;
+    summaryEl.textContent = parts.length ? `遺忘曲線優先排程（${parts.join(' ＋ ')}）` : '遺忘曲線連續複習中';
 
-    // Render left English pool
+    // Render left English column
     const enPoolEl = document.getElementById('en-pool');
     enPoolEl.innerHTML = '';
-    document.getElementById('en-pool-count').textContent = enPool.length;
-    enPool.forEach((id) => {
-      const item = getWordById(id);
+    const enRemaining = boardEn.filter((c) => !c.matched).length;
+    document.getElementById('en-pool-count').textContent = enRemaining;
+    boardEn.forEach((entry) => {
+      const item = getWordById(entry.id);
       if (!item) return;
-      const chip = createChipElement('en', item, selected && selected.side === 'en' && selected.id === id);
-      enPoolEl.appendChild(chip);
+      const isSelected = Boolean(selected && selected.side === 'en' && selected.id === entry.id);
+      enPoolEl.appendChild(createChipElement('en', item, isSelected, entry.matched));
     });
 
-    // Render right ZH pool
+    // Render right ZH column
     const zhPoolEl = document.getElementById('zh-pool');
     zhPoolEl.innerHTML = '';
-    document.getElementById('zh-pool-count').textContent = zhPool.length;
-    zhPool.forEach((id) => {
-      const item = getWordById(id);
+    const zhRemaining = boardZh.filter((c) => !c.matched).length;
+    document.getElementById('zh-pool-count').textContent = zhRemaining;
+    boardZh.forEach((entry) => {
+      const item = getWordById(entry.id);
       if (!item) return;
-      const chip = createChipElement('zh', item, selected && selected.side === 'zh' && selected.id === id);
-      zhPoolEl.appendChild(chip);
+      const isSelected = Boolean(selected && selected.side === 'zh' && selected.id === entry.id);
+      zhPoolEl.appendChild(createChipElement('zh', item, isSelected, entry.matched));
     });
-
-    // Render center 2-column blank slots
-    const slotsEl = document.getElementById('pair-slots');
-    slotsEl.innerHTML = '';
-    slots.forEach((slot, idx) => {
-      const row = document.createElement('div');
-      row.className = 'pair-row';
-
-      const enSlot = createSlotElement('en', slot.enId, idx);
-      const isWrongChecked = checked && !isPairMatch(slot.enId, slot.zhId);
-      const zhSlot = createSlotElement('zh', isWrongChecked ? slot.enId : slot.zhId, idx);
-      row.appendChild(enSlot);
-      row.appendChild(zhSlot);
-
-      if (checked) {
-        const ok = isPairMatch(slot.enId, slot.zhId);
-        const evalInfo = slot.eval || { ok, quality: ok ? 'fluent' : 'wrong', reason: '' };
-        const leftWord = getWordById(slot.enId);
-        const fb = document.createElement('div');
-
-        if (!ok) {
-          row.classList.add('row-wrong');
-          fb.className = 'row-feedback err';
-          fb.innerHTML = `<span>✗ 配對錯誤</span><span>下次複習：${escapeHtml(SRS.formatRelativeDue(leftWord))}</span>`;
-        } else if (evalInfo.quality === 'hesitant') {
-          row.classList.add('row-hesitant');
-          fb.className = 'row-feedback hesitant';
-          fb.innerHTML = `<span>✓ 配對正確 · 判定不熟（${escapeHtml(evalInfo.reason)}）</span><span>下次複習：${escapeHtml(SRS.formatRelativeDue(leftWord))}</span>`;
-        } else {
-          row.classList.add('row-correct');
-          fb.className = 'row-feedback ok';
-          const detail = evalInfo.reason ? `（${escapeHtml(evalInfo.reason)}）` : '';
-          fb.innerHTML = `<span>✓ 配對正確${detail}</span><span>下次複習：${escapeHtml(SRS.formatRelativeDue(leftWord))}</span>`;
-        }
-        row.appendChild(fb);
-      }
-
-      slotsEl.appendChild(row);
-    });
-
-    // Footer buttons & banner
-    const banner = document.getElementById('quiz-result-banner');
-    const btnCheck = document.getElementById('btn-check-answers');
-    const btnRetryWrong = document.getElementById('btn-retry-wrong');
-    const btnNext = document.getElementById('btn-next-round');
-
-    if (checked) {
-      const total = slots.length;
-      const score = checkedCorrectCount !== null
-        ? checkedCorrectCount
-        : slots.filter((s) => isPairMatch(s.enId, s.zhId)).length;
-      const pct = Math.round((score / total) * 100);
-      const hesCount = state.quiz.hesitantTotal || 0;
-      const hesNote = hesCount > 0 ? `（含 ${hesCount} 題判定刪去法／耗時較久，已排入加強複習）` : '';
-      banner.textContent = `批改完成：答對 ${score} / ${total} 題（正確率 ${pct}%）${hesNote}！`;
-      banner.className = 'result-banner ' + (score === total && hesCount === 0 ? 'good' : 'warn');
-      banner.classList.remove('hidden');
-
-      btnCheck.classList.add('hidden');
-      btnNext.classList.remove('hidden');
-      if (state.quiz.wrongWords && state.quiz.wrongWords.length > 0) {
-        btnRetryWrong.textContent = '重練錯題與不熟單字';
-        btnRetryWrong.classList.remove('hidden');
-      } else {
-        btnRetryWrong.classList.add('hidden');
-      }
-    } else {
-      banner.classList.add('hidden');
-      btnCheck.classList.remove('hidden');
-      btnRetryWrong.classList.add('hidden');
-      btnNext.classList.add('hidden');
-    }
   }
 
-  function createChipElement(side, item, isSelected) {
-    const chip = document.createElement('div');
-    chip.className = `word-chip ${side === 'en' ? 'en-chip' : 'zh-chip'}${isSelected ? ' selected' : ''}`;
-    chip.draggable = !state.quiz.checked;
+  function createChipElement(side, item, isSelected, isMatched) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = `word-chip ${side === 'en' ? 'en-chip' : 'zh-chip'}${isSelected ? ' selected' : ''}${isMatched ? ' matched' : ''}`;
+    chip.disabled = Boolean(isMatched);
     chip.dataset.side = side;
     chip.dataset.id = item.id;
 
@@ -504,74 +399,10 @@
 
     chip.addEventListener('click', (e) => {
       e.stopPropagation();
-      handleChipClick(side, item.id);
-    });
-
-    chip.addEventListener('dragstart', (e) => {
-      if (state.quiz.checked) return;
-      chip.classList.add('dragging');
-      e.dataTransfer.setData('application/json', JSON.stringify({ side, id: item.id }));
-      e.dataTransfer.effectAllowed = 'move';
-    });
-
-    chip.addEventListener('dragend', () => {
-      chip.classList.remove('dragging');
+      handleBoardChipClick(side, item.id);
     });
 
     return chip;
-  }
-
-  function createSlotElement(side, cardId, slotIndex) {
-    const slot = document.createElement('div');
-    slot.className = 'slot-box' + (cardId ? ' filled' : '');
-    slot.dataset.side = side;
-    slot.dataset.index = slotIndex;
-
-    if (cardId) {
-      const item = getWordById(cardId);
-      if (item) {
-        const chip = createChipElement(side, item, false);
-        // Clicking a filled slot returns card to pool (unless another chip of same side is selected to swap)
-        chip.addEventListener('click', (e) => {
-          e.stopPropagation();
-          handleSlotClick(side, slotIndex);
-        });
-        slot.appendChild(chip);
-      }
-    } else {
-      const ph = document.createElement('span');
-      ph.className = 'slot-placeholder';
-      ph.textContent = side === 'en' ? `英文空位 ${slotIndex + 1}` : `詞性＋中文空位 ${slotIndex + 1}`;
-      slot.appendChild(ph);
-    }
-
-    slot.addEventListener('click', () => handleSlotClick(side, slotIndex));
-
-    slot.addEventListener('dragover', (e) => {
-      if (state.quiz.checked) return;
-      e.preventDefault();
-      slot.classList.add('drag-over');
-    });
-
-    slot.addEventListener('dragleave', () => {
-      slot.classList.remove('drag-over');
-    });
-
-    slot.addEventListener('drop', (e) => {
-      e.preventDefault();
-      slot.classList.remove('drag-over');
-      if (state.quiz.checked) return;
-      try {
-        const data = JSON.parse(e.dataTransfer.getData('application/json'));
-        if (data && data.side === side && data.id) {
-          placeCardInSlot(side, data.id, slotIndex);
-        } else {
-          showToast(side === 'en' ? '左欄只能放入「英文單字」喔！' : '右欄只能放入「詞性與中文」喔！');
-        }
-      } catch (_) {}
-    });
-
-    return slot;
   }
 
   // ---------- Import & AI Prompt ----------
@@ -1003,30 +834,6 @@
     document.getElementById('select-quiz-size').addEventListener('change', () => startQuizRound());
     document.getElementById('select-quiz-mode').addEventListener('change', () => startQuizRound());
     document.getElementById('btn-new-round').addEventListener('click', () => startQuizRound());
-    document.getElementById('btn-next-round').addEventListener('click', () => startQuizRound());
-    document.getElementById('btn-retry-wrong').addEventListener('click', () => {
-      if (state.quiz.wrongWords && state.quiz.wrongWords.length) {
-        startQuizRound(state.quiz.wrongWords);
-      }
-    });
-    document.getElementById('btn-clear-slots').addEventListener('click', () => {
-      if (state.quiz.checked) return;
-      state.quiz.enPool = shuffle(state.quiz.items.map((w) => w.id));
-      state.quiz.zhPool = shuffle(state.quiz.items.map((w) => w.id));
-      state.quiz.slots = state.quiz.items.map(() => ({
-        enId: null,
-        zhId: null,
-        completedAt: null,
-        lastActionDeltaMs: 0,
-        editCount: 0,
-        eval: null
-      }));
-      state.quiz.selected = null;
-      state.quiz.firstInteractionAt = null;
-      state.quiz.lastActionAt = null;
-      renderQuiz();
-    });
-    document.getElementById('btn-check-answers').addEventListener('click', checkQuizAnswers);
 
     document.getElementById('btn-go-import').addEventListener('click', () => switchTab('import'));
     document.getElementById('btn-switch-random').addEventListener('click', () => {
@@ -1355,9 +1162,9 @@
       if (!Array.isArray(cloudWords)) return;
       state.words = cloudWords;
       saveWords(false);
-      // Do not wipe an in-progress or already-checked quiz round
-      const quizUntouched = !state.quiz.checked && state.quiz.slots.every((s) => !s.enId && !s.zhId);
-      if (!state.quiz.items.length || quizUntouched) {
+      // Do not wipe an in-progress matching session
+      const quizUntouched = !state.quiz.selected && state.quiz.sessionMatchedCount === 0 && state.quiz.sessionWrongCount === 0;
+      if (!state.quiz.boardEn.length || quizUntouched) {
         startQuizRound();
       }
       if (state.activeTab === 'review') renderReviewTab();
