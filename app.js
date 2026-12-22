@@ -1195,10 +1195,10 @@
     }
 
     function renderPdfGroupTbody(groupItems, ex, isPageTwoStart) {
-      const tdEnStyle = 'border:1px solid #18181b;padding:1.5px 4px;width:13%;vertical-align:middle;word-break:break-word;color:#000;';
-      const tdZhStyle = 'border:1px solid #18181b;padding:1.5px 4px;width:20.33%;vertical-align:middle;word-break:break-word;color:#000;';
-      const tdSentEnStyle = 'border:1px solid #18181b;padding:2px 5px;height:16px;vertical-align:middle;word-break:break-word;color:#000;';
-      const tdSentZhStyle = 'border:1px solid #18181b;border-bottom:1.6px solid #18181b;padding:2px 5px;height:16px;vertical-align:middle;word-break:break-word;color:#000;';
+      const tdEnStyle = 'border:1px solid #18181b;padding:1px 3px;width:13%;vertical-align:middle;word-break:break-word;color:#000;';
+      const tdZhStyle = 'border:1px solid #18181b;padding:1px 3px;width:20.33%;vertical-align:middle;word-break:break-word;color:#000;';
+      const tdSentEnStyle = 'border:1px solid #18181b;padding:1.5px 4px;height:13px;vertical-align:middle;word-break:break-word;color:#000;';
+      const tdSentZhStyle = 'border:1px solid #18181b;border-bottom:1.5px solid #18181b;padding:1.5px 4px;height:13px;vertical-align:middle;word-break:break-word;color:#000;';
 
       let wordCells = '';
       for (let j = 0; j < 3; j++) {
@@ -1221,32 +1221,32 @@
       `;
     }
 
-    function buildPdfTableHtml(top90) {
+    function buildPdfTableHtml(top108) {
       const arranged = loadPdfArrangedGroups();
       let groupsHtml = '';
 
       if (arranged && arranged.length > 0) {
         const wordMap = new Map(state.words.map((w) => [w.word.trim().toLowerCase(), w]));
-        arranged.slice(0, 30).forEach((grp, gIdx) => {
+        arranged.slice(0, 36).forEach((grp, gIdx) => {
           const groupItems = (grp.words || []).map((wStr) => {
             const found = wordMap.get(String(wStr || '').trim().toLowerCase());
             return found || (wStr ? { word: wStr, pos: '', meaning: '' } : null);
           });
-          groupsHtml += renderPdfGroupTbody(groupItems, { en: grp.en, zh: grp.zh }, gIdx === 15);
+          groupsHtml += renderPdfGroupTbody(groupItems, { en: grp.en, zh: grp.zh }, gIdx === 18);
         });
       } else {
-        // Default: top 90 words in 30 groups (15 groups per A4 page)
-        for (let g = 0; g < 30; g++) {
+        // Default: top 108 words in 36 groups (18 groups per A4 page)
+        for (let g = 0; g < 36; g++) {
           const offset = g * 3;
-          const groupItems = [top90[offset], top90[offset + 1], top90[offset + 2]];
+          const groupItems = [top108[offset], top108[offset + 1], top108[offset + 2]];
           if (!groupItems[0]) break;
-          groupsHtml += renderPdfGroupTbody(groupItems, null, g === 15);
+          groupsHtml += renderPdfGroupTbody(groupItems, null, g === 18);
         }
       }
 
       return `
         <div class="pdf-grid-wrap" style="width:100%;background:#fff;color:#000;">
-          <table class="pdf-grid-table" style="width:100%;border-collapse:collapse;table-layout:fixed;font-size:7.4pt;line-height:1.25;color:#000;">
+          <table class="pdf-grid-table" style="width:100%;border-collapse:collapse;table-layout:fixed;font-size:7pt;line-height:1.2;color:#000;">
             ${groupsHtml}
           </table>
         </div>
@@ -1255,13 +1255,13 @@
 
     function refreshPdfPreview() {
       const now = Date.now();
-      currentPdfTop90 = SRS.sortByUrgency(state.words, now).slice(0, 90);
+      currentPdfTop90 = SRS.sortByUrgency(state.words, now).slice(0, 108);
       const html = buildPdfTableHtml(currentPdfTop90);
       document.getElementById('print-sheet').innerHTML = html;
       document.getElementById('pdf-preview-body').innerHTML = html;
     }
 
-    // Export / Print PDF: up to 30 groups (90 words / 2 A4 pages)
+    // Export / Print PDF: up to 36 groups (108 words / 2 A4 pages, 18 groups per page)
     document.getElementById('btn-export-backup').addEventListener('click', () => {
       if (!state.words.length) {
         showToast('目前字庫中沒有單字可以匯出');
@@ -1322,11 +1322,11 @@
         return;
       }
 
-      savePdfArrangedGroups(arranged.slice(0, 30));
+      savePdfArrangedGroups(arranged.slice(0, 36));
       document.getElementById('pdf-example-input').value = '';
       document.getElementById('pdf-example-box').classList.add('hidden');
       refreshPdfPreview();
-      showToast(`已套用 ${Math.min(30, arranged.length)} 組 AI 分組與例句！`);
+      showToast(`已套用 ${Math.min(36, arranged.length)} 組 AI 分組與例句！`);
     });
 
     document.getElementById('btn-clear-pdf-examples').addEventListener('click', () => {

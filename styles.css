@@ -1141,8 +1141,8 @@ textarea {
   width: 100%;
   border-collapse: collapse;
   table-layout: fixed;
-  font-size: 7.4pt;
-  line-height: 1.25;
+  font-size: 7pt;
+  line-height: 1.2;
   color: #000;
 }
 
@@ -1153,7 +1153,7 @@ textarea {
 
 .pdf-grid-table td {
   border: 1px solid #18181b;
-  padding: 1.5px 4px;
+  padding: 1px 3px;
   vertical-align: middle;
   word-break: break-word;
   overflow-wrap: break-word;
@@ -1169,18 +1169,18 @@ textarea {
 
 .pdf-grid-table td.pdf-sentence-en,
 .pdf-grid-table td.pdf-sentence-zh {
-  height: 16px;
-  padding: 2px 5px;
+  height: 13px;
+  padding: 1.5px 4px;
 }
 
 .pdf-grid-table td.pdf-sentence-zh {
-  border-bottom: 1.6px solid #18181b;
+  border-bottom: 1.5px solid #18181b;
 }
 
 @media print {
   @page {
     size: A4 portrait;
-    margin: 8mm;
+    margin: 7mm;
   }
 
   body {
