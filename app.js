@@ -147,7 +147,7 @@
     const info = { dueCount: res.dueCount, newCount: res.newCount, fillerCount: res.fillerCount };
 
     state.quiz.items = selected;
-    state.quiz.boardEn = shuffle(selected).map((w) => ({ id: w.id, matched: false }));
+    state.quiz.boardEn = shuffle(selected).map((w) => ({ id: w.id, matched: false, unselectedRounds: 0 }));
     state.quiz.boardZh = shuffle(selected).map((w) => ({ id: w.id, matched: false }));
     state.quiz.selected = null;
     state.quiz.matchedBatchIds = [];
@@ -194,12 +194,37 @@
   function replenishMatchedPairs() {
     const mode = document.getElementById('select-quiz-mode').value;
     const size = parseInt(document.getElementById('select-quiz-size').value, 10) || 6;
+    const now = Date.now();
 
-    const unmatchedIds = new Set(
-      state.quiz.boardEn.filter((c) => !c.matched).map((c) => c.id)
+    // Increment unselectedRounds for remaining unmatched cards; expire any >= 2 rounds
+    const expiredIds = new Set();
+    const expiredChangedWords = [];
+    state.quiz.boardEn.forEach((entry) => {
+      if (!entry.matched) {
+        entry.unselectedRounds = (entry.unselectedRounds || 0) + 1;
+        if (entry.unselectedRounds >= 2) {
+          expiredIds.add(entry.id);
+          const wordIdx = state.words.findIndex((w) => w.id === entry.id);
+          if (wordIdx !== -1) {
+            state.words[wordIdx] = SRS.recordAnswer(state.words[wordIdx], false, now);
+            expiredChangedWords.push(state.words[wordIdx]);
+          }
+        }
+      }
+    });
+
+    if (expiredChangedWords.length > 0) {
+      saveWords(expiredChangedWords);
+      showToast(`有 ${expiredChangedWords.length} 個單字連兩輪未選到，已自動換題並記入遺忘曲線！`);
+    }
+
+    const keepIds = new Set(
+      state.quiz.boardEn
+        .filter((c) => !c.matched && !expiredIds.has(c.id))
+        .map((c) => c.id)
     );
-    const availableWords = state.words.filter((w) => !unmatchedIds.has(w.id));
-    const needCount = state.quiz.matchedBatchIds.length;
+    const availableWords = state.words.filter((w) => !keepIds.has(w.id));
+    const needCount = state.quiz.matchedBatchIds.length + expiredIds.size;
     const res = SRS.selectQuizWords(availableWords, needCount, mode);
     const nextWords = res.selected;
 
@@ -210,17 +235,17 @@
     let enIdx = 0;
     const nextBoardEn = [];
     state.quiz.boardEn.forEach((entry) => {
-      if (!entry.matched) {
+      if (!entry.matched && !expiredIds.has(entry.id)) {
         nextBoardEn.push(entry);
       } else if (enIdx < newEnIds.length) {
-        nextBoardEn.push({ id: newEnIds[enIdx++], matched: false });
+        nextBoardEn.push({ id: newEnIds[enIdx++], matched: false, unselectedRounds: 0 });
       }
     });
 
     let zhIdx = 0;
     const nextBoardZh = [];
     state.quiz.boardZh.forEach((entry) => {
-      if (!entry.matched) {
+      if (!entry.matched && !expiredIds.has(entry.id)) {
         nextBoardZh.push(entry);
       } else if (zhIdx < newZhIds.length) {
         nextBoardZh.push({ id: newZhIds[zhIdx++], matched: false });
@@ -232,7 +257,7 @@
       const fresh = SRS.selectQuizWords(state.words, size, mode);
       if (fresh.selected.length > 0) {
         state.quiz.items = fresh.selected;
-        state.quiz.boardEn = shuffle(fresh.selected).map((w) => ({ id: w.id, matched: false }));
+        state.quiz.boardEn = shuffle(fresh.selected).map((w) => ({ id: w.id, matched: false, unselectedRounds: 0 }));
         state.quiz.boardZh = shuffle(fresh.selected).map((w) => ({ id: w.id, matched: false }));
       } else {
         state.quiz.items = [];
