@@ -196,26 +196,43 @@
     const size = parseInt(document.getElementById('select-quiz-size').value, 10) || 6;
     const now = Date.now();
 
-    // Increment unselectedRounds for remaining unmatched cards; expire any >= 2 rounds
+    // Increment unselectedRounds for remaining unmatched cards:
+    // - 2 rounds unselected: record miss in SRS (keep on board)
+    // - 3 rounds unselected: record miss in SRS and replace on board
     const expiredIds = new Set();
-    const expiredChangedWords = [];
+    const recordedWords = [];
+    let recordedOnlyCount = 0;
+    let replacedCount = 0;
+
     state.quiz.boardEn.forEach((entry) => {
       if (!entry.matched) {
         entry.unselectedRounds = (entry.unselectedRounds || 0) + 1;
-        if (entry.unselectedRounds >= 2) {
+        if (entry.unselectedRounds === 2) {
+          const wordIdx = state.words.findIndex((w) => w.id === entry.id);
+          if (wordIdx !== -1) {
+            state.words[wordIdx] = SRS.recordAnswer(state.words[wordIdx], false, now);
+            recordedWords.push(state.words[wordIdx]);
+            recordedOnlyCount++;
+          }
+        } else if (entry.unselectedRounds >= 3) {
           expiredIds.add(entry.id);
           const wordIdx = state.words.findIndex((w) => w.id === entry.id);
           if (wordIdx !== -1) {
             state.words[wordIdx] = SRS.recordAnswer(state.words[wordIdx], false, now);
-            expiredChangedWords.push(state.words[wordIdx]);
+            recordedWords.push(state.words[wordIdx]);
+            replacedCount++;
           }
         }
       }
     });
 
-    if (expiredChangedWords.length > 0) {
-      saveWords(expiredChangedWords);
-      showToast(`有 ${expiredChangedWords.length} 個單字連兩輪未選到，已自動換題並記入遺忘曲線！`);
+    if (recordedWords.length > 0) {
+      saveWords(recordedWords);
+      if (replacedCount > 0) {
+        showToast(`有 ${replacedCount} 個單字連三輪未選到，已自動換題並記入遺忘曲線！`);
+      } else if (recordedOnlyCount > 0) {
+        showToast(`有 ${recordedOnlyCount} 個單字連兩輪未選到，已記入遺忘曲線！`);
+      }
     }
 
     const keepIds = new Set(
