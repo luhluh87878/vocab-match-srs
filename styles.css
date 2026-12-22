@@ -1155,8 +1155,8 @@ textarea {
   border: 1px solid #18181b;
   padding: 1px 3px;
   vertical-align: middle;
-  word-break: break-word;
-  overflow-wrap: break-word;
+  white-space: nowrap;
+  overflow: visible;
 }
 
 .pdf-grid-table td.col-en {
@@ -1169,7 +1169,7 @@ textarea {
 
 .pdf-grid-table td.pdf-sentence-en,
 .pdf-grid-table td.pdf-sentence-zh {
-  height: 13px;
+  height: 14px;
   padding: 1.5px 4px;
 }
 

@@ -1177,7 +1177,7 @@
     });
 
     const PDF_ARRANGED_KEY = 'vocab_match_srs_pdf_arranged_v1';
-    let currentPdfTop90 = [];
+    let currentPdfPool = [];
 
     function loadPdfArrangedGroups() {
       try {
@@ -1195,10 +1195,10 @@
     }
 
     function renderPdfGroupTbody(groupItems, ex, isPageTwoStart) {
-      const tdEnStyle = 'border:1px solid #18181b;padding:1px 3px;width:13%;vertical-align:middle;word-break:break-word;color:#000;';
-      const tdZhStyle = 'border:1px solid #18181b;padding:1px 3px;width:20.33%;vertical-align:middle;word-break:break-word;color:#000;';
-      const tdSentEnStyle = 'border:1px solid #18181b;padding:1.5px 4px;height:13px;vertical-align:middle;word-break:break-word;color:#000;';
-      const tdSentZhStyle = 'border:1px solid #18181b;border-bottom:1.5px solid #18181b;padding:1.5px 4px;height:13px;vertical-align:middle;word-break:break-word;color:#000;';
+      const tdEnStyle = 'border:1px solid #18181b;padding:1px 3px;width:13%;vertical-align:middle;white-space:nowrap;color:#000;';
+      const tdZhStyle = 'border:1px solid #18181b;padding:1px 3px;width:20.33%;vertical-align:middle;white-space:nowrap;color:#000;';
+      const tdSentEnStyle = 'border:1px solid #18181b;padding:1.5px 4px;height:14px;vertical-align:middle;white-space:nowrap;color:#000;';
+      const tdSentZhStyle = 'border:1px solid #18181b;border-bottom:1.5px solid #18181b;padding:1.5px 4px;height:14px;vertical-align:middle;white-space:nowrap;color:#000;';
 
       let wordCells = '';
       for (let j = 0; j < 3; j++) {
@@ -1221,71 +1221,153 @@
       `;
     }
 
-    function buildPdfTableHtml(top108) {
+    function fitSingleLineCells(tableEl) {
+      const cells = tableEl.querySelectorAll('td');
+      cells.forEach((td) => {
+        let pt = 7.0;
+        td.style.fontSize = pt + 'pt';
+        // Shrink font size gently if content exceeds cell width so it never wraps or gets clipped
+        while (td.scrollWidth > td.clientWidth + 1 && pt > 4.2) {
+          pt = Math.round((pt - 0.3) * 10) / 10;
+          td.style.fontSize = pt + 'pt';
+        }
+      });
+    }
+
+    function buildTwoPagePdfHtml(top200) {
       const arranged = loadPdfArrangedGroups();
-      let groupsHtml = '';
+      const candidateGroups = [];
 
       if (arranged && arranged.length > 0) {
         const wordMap = new Map(state.words.map((w) => [w.word.trim().toLowerCase(), w]));
-        arranged.slice(0, 36).forEach((grp, gIdx) => {
+        arranged.forEach((grp) => {
           const groupItems = (grp.words || []).map((wStr) => {
             const found = wordMap.get(String(wStr || '').trim().toLowerCase());
             return found || (wStr ? { word: wStr, pos: '', meaning: '' } : null);
           });
-          groupsHtml += renderPdfGroupTbody(groupItems, { en: grp.en, zh: grp.zh }, gIdx === 18);
+          candidateGroups.push({ items: groupItems, ex: { en: grp.en, zh: grp.zh } });
         });
       } else {
-        // Default: top 108 words in 36 groups (18 groups per A4 page)
-        for (let g = 0; g < 36; g++) {
-          const offset = g * 3;
-          const groupItems = [top108[offset], top108[offset + 1], top108[offset + 2]];
-          if (!groupItems[0]) break;
-          groupsHtml += renderPdfGroupTbody(groupItems, null, g === 18);
+        for (let i = 0; i < top200.length; i += 3) {
+          candidateGroups.push({
+            items: [top200[i], top200[i + 1], top200[i + 2]],
+            ex: null
+          });
         }
       }
 
-      return `
-        <div class="pdf-grid-wrap" style="width:100%;background:#fff;color:#000;">
-          <table class="pdf-grid-table" style="width:100%;border-collapse:collapse;table-layout:fixed;font-size:7pt;line-height:1.2;color:#000;">
-            ${groupsHtml}
-          </table>
-        </div>
-      `;
+      // Measure offscreen at exact A4 printable width (196mm ≈ 740px) and pack up to 2 full pages
+      const measurer = document.createElement('div');
+      measurer.style.cssText = 'position:fixed;left:-9999px;top:0;width:740px;visibility:hidden;background:#fff;';
+      measurer.innerHTML = `<table class="pdf-grid-table" style="width:100%;border-collapse:collapse;table-layout:fixed;font-size:7pt;line-height:1.2;color:#000;"></table>`;
+      document.body.appendChild(measurer);
+      const table = measurer.firstElementChild;
+
+      // A4 usable height: 297mm - 14mm = 283mm ≈ 1068px; keep 1035px safety margin per page
+      const PAGE_MAX_PX = 1035;
+      let pageNum = 1;
+      let pageStartHeight = 0;
+      let pageTwoStartIdx = -1;
+      const acceptedGroups = [];
+
+      for (let idx = 0; idx < candidateGroups.length; idx++) {
+        const grp = candidateGroups[idx];
+        const tmp = document.createElement('table');
+        tmp.innerHTML = renderPdfGroupTbody(grp.items, grp.ex, false);
+        const tbody = tmp.firstElementChild;
+        table.appendChild(tbody);
+        fitSingleLineCells(tbody);
+
+        const currentPageHeight = table.offsetHeight - pageStartHeight;
+        if (currentPageHeight > PAGE_MAX_PX) {
+          if (pageNum === 1 && acceptedGroups.length > 0) {
+            // Move this group to start Page 2
+            pageNum = 2;
+            pageTwoStartIdx = acceptedGroups.length;
+            pageStartHeight = table.offsetHeight - tbody.offsetHeight;
+            const page2Height = table.offsetHeight - pageStartHeight;
+            if (page2Height > PAGE_MAX_PX) {
+              table.removeChild(tbody);
+              break;
+            }
+          } else {
+            // Page 2 is full -> stop here!
+            table.removeChild(tbody);
+            break;
+          }
+        }
+        acceptedGroups.push(grp);
+      }
+
+      document.body.removeChild(measurer);
+
+      let finalHtml = '';
+      acceptedGroups.forEach((grp, idx) => {
+        finalHtml += renderPdfGroupTbody(grp.items, grp.ex, idx === pageTwoStartIdx);
+      });
+
+      const totalWordsRendered = acceptedGroups.reduce(
+        (sum, g) => sum + g.items.filter(Boolean).length,
+        0
+      );
+
+      return {
+        html: `
+          <div class="pdf-grid-wrap" style="width:100%;background:#fff;color:#000;">
+            <table class="pdf-grid-table" style="width:100%;border-collapse:collapse;table-layout:fixed;font-size:7pt;line-height:1.2;color:#000;">
+              ${finalHtml}
+            </table>
+          </div>
+        `,
+        groupCount: acceptedGroups.length,
+        wordCount: totalWordsRendered,
+        pageCount: pageTwoStartIdx !== -1 ? 2 : 1
+      };
     }
 
     function refreshPdfPreview() {
       const now = Date.now();
-      currentPdfTop90 = SRS.sortByUrgency(state.words, now).slice(0, 108);
-      const html = buildPdfTableHtml(currentPdfTop90);
-      document.getElementById('print-sheet').innerHTML = html;
-      document.getElementById('pdf-preview-body').innerHTML = html;
+      currentPdfPool = SRS.sortByUrgency(state.words, now).slice(0, 200);
+      const { html, groupCount, wordCount, pageCount } = buildTwoPagePdfHtml(currentPdfPool);
+
+      const printEl = document.getElementById('print-sheet');
+      const previewEl = document.getElementById('pdf-preview-body');
+      printEl.innerHTML = html;
+      previewEl.innerHTML = html;
+
+      fitSingleLineCells(printEl.querySelector('table'));
+      fitSingleLineCells(previewEl.querySelector('table'));
+
+      const subEl = document.getElementById('pdf-modal-subtitle');
+      if (subEl) {
+        subEl.textContent = `單行不換行、不切字，目前排入 ${groupCount} 組（${wordCount} 字），共 ${pageCount} 頁 A4。`;
+      }
     }
 
-    // Export / Print PDF: up to 36 groups (108 words / 2 A4 pages, 18 groups per page)
+    // Export / Print PDF: up to 200 words, packed cleanly into max 2 A4 pages
     document.getElementById('btn-export-backup').addEventListener('click', () => {
       if (!state.words.length) {
         showToast('目前字庫中沒有單字可以匯出');
         return;
       }
-      refreshPdfPreview();
       document.getElementById('pdf-modal').classList.remove('hidden');
+      refreshPdfPreview();
     });
 
     document.getElementById('btn-copy-pdf-prompt').addEventListener('click', async () => {
-      if (!currentPdfTop90.length) {
+      if (!currentPdfPool.length) {
         showToast('目前沒有可造句的單字');
         return;
       }
-      const wordListLines = currentPdfTop90
+      const wordListLines = currentPdfPool
         .map((w, idx) => `${idx + 1}. ${w.word}${w.pos ? ' (' + w.pos + ')' : ''} - ${w.meaning}`)
         .join('\n');
 
-      const groupCount = Math.ceil(currentPdfTop90.length / 3);
-      const promptText = `以下是需要複習的 ${currentPdfTop90.length} 個英文單字。請你「自由重新排列與分組」，每 3 個單字配成一組（共 ${groupCount} 組，盡量挑選語意關聯或容易串聯的 3 個單字放同一組，每個單字只使用一次且不要遺漏）。\n\n接著為每一組造「1 個自然通順的英文例句」，句子中必須同時包含該組的全部 3 個單字（可依文法調整時態或單複數），並附上繁體中文翻譯。\n\n請嚴格遵守以下輸出格式，不要加入多餘說明、編號或 Markdown 符號，每一行一組，使用半形直線符號「|」分隔五個欄位：\n\n英文單字1 | 英文單字2 | 英文單字3 | 包含這三個單字的英文例句 | 繁體中文翻譯\n\n輸出範例：\ninevitable | resilient | allocate | Although the crisis seemed inevitable, our resilient team managed to allocate resources wisely. | 雖然危機看似不可避免，但我們堅韌的團隊仍設法明智地分配資源。\n\n待分組造句單字清單（共 ${currentPdfTop90.length} 個）：\n${wordListLines}`;
+      const promptText = `以下是需要複習的 ${currentPdfPool.length} 個英文單字。請你「自由重新排列與分組」，每 3 個單字配成一組（盡量挑選語意關聯或容易串聯的 3 個單字放同一組，每個單字只使用一次且不要遺漏）。\n\n接著為每一組造「1 個自然通順的英文例句」，句子中必須同時包含該組的全部 3 個單字（可依文法調整時態或單複數），並附上繁體中文翻譯。\n（提示：為了列印時能單行完整顯示不換行，每句英文例句請盡量精簡在 12～18 個字以內，中文翻譯也請精簡自然。）\n\n請嚴格遵守以下輸出格式，不要加入多餘說明、編號或 Markdown 符號，每一行一組，使用半形直線符號「|」分隔五個欄位：\n\n英文單字1 | 英文單字2 | 英文單字3 | 包含這三個單字的英文例句 | 繁體中文翻譯\n\n輸出範例：\ninevitable | resilient | allocate | Although the crisis seemed inevitable, our resilient team managed to allocate resources wisely. | 雖然危機看似不可避免，但我們堅韌的團隊仍設法明智地分配資源。\n\n待分組造句單字清單（共 ${currentPdfPool.length} 個）：\n${wordListLines}`;
 
       try {
         await navigator.clipboard.writeText(promptText);
-        showToast(`已複製 ${currentPdfTop90.length} 字 AI 自由分組造句提示詞！`);
+        showToast(`已複製 ${currentPdfPool.length} 字 AI 自由分組造句提示詞！`);
       } catch (_) {
         showToast('複製失敗，請確認瀏覽器剪貼簿權限');
       }
@@ -1322,11 +1404,11 @@
         return;
       }
 
-      savePdfArrangedGroups(arranged.slice(0, 36));
+      savePdfArrangedGroups(arranged);
       document.getElementById('pdf-example-input').value = '';
       document.getElementById('pdf-example-box').classList.add('hidden');
       refreshPdfPreview();
-      showToast(`已套用 ${Math.min(36, arranged.length)} 組 AI 分組與例句！`);
+      showToast(`已套用 AI 分組與例句（自動排滿兩頁 A4）！`);
     });
 
     document.getElementById('btn-clear-pdf-examples').addEventListener('click', () => {
