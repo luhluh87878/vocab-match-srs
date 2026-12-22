@@ -807,6 +807,37 @@
     }, 280);
   }
 
+  function handleMcqDontKnow() {
+    if (state.mcq.answered || !state.mcq.items.length || state.mcq.index >= state.mcq.items.length) return;
+    state.mcq.answered = true;
+
+    const now = Date.now();
+    const current = state.mcq.items[state.mcq.index];
+    const wordIdx = state.words.findIndex((w) => w.id === current.id);
+    let updatedWord = current;
+
+    if (wordIdx !== -1) {
+      updatedWord = SRS.recordAnswer(state.words[wordIdx], false, now);
+      state.words[wordIdx] = updatedWord;
+      saveWords([updatedWord]);
+    }
+    if (!state.mcq.currentHadWrong && updatedWord) {
+      state.mcq.wrongWords.push(updatedWord);
+    }
+
+    document.querySelectorAll('#mcq-options .mcq-option').forEach((btn) => {
+      btn.disabled = true;
+      if (btn.dataset.id === current.id) {
+        btn.classList.add('correct');
+      }
+    });
+
+    setTimeout(() => {
+      state.mcq.index++;
+      renderMcq();
+    }, 350);
+  }
+
   // ---------- Urgency Minimalist List ----------
   function renderUrgencyTab(resetLimit = true) {
     if (resetLimit) state.urgencyLimit = 80;
@@ -865,6 +896,51 @@
     document.getElementById('select-quiz-size').addEventListener('change', () => startQuizRound());
     document.getElementById('select-quiz-mode').addEventListener('change', () => startQuizRound());
     document.getElementById('btn-new-round').addEventListener('click', () => startQuizRound());
+    document.getElementById('btn-quiz-dont-know').addEventListener('click', () => {
+      if (state.quiz.isReplacing || !state.quiz.boardEn.length) return;
+      const now = Date.now();
+      const size = parseInt(document.getElementById('select-quiz-size').value, 10) || 6;
+      const mode = document.getElementById('select-quiz-mode').value;
+
+      const currentIds = new Set(state.quiz.boardEn.map((e) => e.id));
+      const changedWords = [];
+
+      state.quiz.boardEn.forEach((entry) => {
+        if (!entry.matched) {
+          const wordIdx = state.words.findIndex((w) => w.id === entry.id);
+          if (wordIdx !== -1) {
+            state.words[wordIdx] = SRS.recordAnswer(state.words[wordIdx], false, now);
+            changedWords.push(state.words[wordIdx]);
+          }
+        }
+      });
+
+      if (changedWords.length > 0) {
+        saveWords(changedWords);
+      }
+
+      const differentPool = state.words.filter((w) => !currentIds.has(w.id));
+      let nextSelected = SRS.selectQuizWords(differentPool, size, mode, now).selected;
+      if (nextSelected.length < size && state.words.length > nextSelected.length) {
+        const usedIds = new Set(nextSelected.map((w) => w.id));
+        const fallback = SRS.selectQuizWords(state.words.filter((w) => !usedIds.has(w.id)), size - nextSelected.length, mode, now).selected;
+        nextSelected = nextSelected.concat(fallback);
+      }
+
+      state.quiz.items = nextSelected;
+      state.quiz.boardEn = shuffle(nextSelected).map((w) => ({ id: w.id, matched: false, unselectedRounds: 0 }));
+      state.quiz.boardZh = shuffle(nextSelected).map((w) => ({ id: w.id, matched: false }));
+      state.quiz.selected = null;
+      state.quiz.matchedBatchIds = [];
+      state.quiz.lastActionAt = now;
+      state.quiz.isReplacing = false;
+
+      renderQuiz();
+      if (changedWords.length > 0) {
+        showToast(`已將 ${changedWords.length} 個未選單字記入遺忘曲線，並換上新單字！`);
+      }
+    });
+    document.getElementById('btn-mcq-dont-know').addEventListener('click', handleMcqDontKnow);
 
     document.getElementById('btn-go-import').addEventListener('click', () => switchTab('import'));
     document.getElementById('btn-switch-random').addEventListener('click', () => {
