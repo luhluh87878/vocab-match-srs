@@ -2,17 +2,19 @@
 (function (global) {
   'use strict';
 
-  // Memory stages: index = level (0 to 6)
-  // Intervals in minutes for level 0, then days for levels 1..6
+  // Fine-grained Ebbinghaus + SM-2 Hybrid Engine
   const STAGES = [
-    { level: 0, label: 'Lv.0 待加強', intervalMs: 10 * 60 * 1000, stabilityHours: 6, desc: '10 分鐘後' },
-    { level: 1, label: 'Lv.1 初記', intervalMs: 1 * 24 * 60 * 60 * 1000, stabilityHours: 24, desc: '1 天後' },
-    { level: 2, label: 'Lv.2 短期', intervalMs: 3 * 24 * 60 * 60 * 1000, stabilityHours: 72, desc: '3 天後' },
-    { level: 3, label: 'Lv.3 鞏固', intervalMs: 7 * 24 * 60 * 60 * 1000, stabilityHours: 168, desc: '7 天後' },
-    { level: 4, label: 'Lv.4 熟練', intervalMs: 15 * 24 * 60 * 60 * 1000, stabilityHours: 360, desc: '15 天後' },
-    { level: 5, label: 'Lv.5 長期', intervalMs: 30 * 24 * 60 * 60 * 1000, stabilityHours: 720, desc: '30 天後' },
-    { level: 6, label: 'Lv.6 永久', intervalMs: 60 * 24 * 60 * 60 * 1000, stabilityHours: 1440, desc: '60 天後' }
+    { level: 0, label: 'Lv.0 待加強', intervalMs: 10 * 60 * 1000, stabilityHours: 4, desc: '10 分鐘後' },
+    { level: 1, label: 'Lv.1 初記', intervalMs: 12 * 60 * 60 * 1000, stabilityHours: 16, desc: '12 小時～1 天' },
+    { level: 2, label: 'Lv.2 短期', intervalMs: 2 * 24 * 60 * 60 * 1000, stabilityHours: 54, desc: '2～4 天' },
+    { level: 3, label: 'Lv.3 鞏固', intervalMs: 5 * 24 * 60 * 60 * 1000, stabilityHours: 140, desc: '5～10 天' },
+    { level: 4, label: 'Lv.4 熟練', intervalMs: 12 * 24 * 60 * 60 * 1000, stabilityHours: 320, desc: '12～24 天' },
+    { level: 5, label: 'Lv.5 長期', intervalMs: 26 * 24 * 60 * 60 * 1000, stabilityHours: 680, desc: '26～49 天' },
+    { level: 6, label: 'Lv.6 永久', intervalMs: 55 * 24 * 60 * 60 * 1000, stabilityHours: 1440, desc: '50+ 天' }
   ];
+
+  const HOUR_MS = 60 * 60 * 1000;
+  const DAY_MS = 24 * HOUR_MS;
 
   function createWordRecord(word, pos, meaning, now = Date.now()) {
     return {
@@ -27,20 +29,34 @@
       streak: 0,
       createdAt: now,
       lastReviewedAt: null,
-      nextReviewAt: now, // New words are immediately available
+      nextReviewAt: now,
       updatedAt: now
     };
   }
 
-  // Estimate Ebbinghaus memory retention R = e^(-t / S) in [0, 100]
+  function intervalToLevel(intervalMs) {
+    if (intervalMs < 12 * HOUR_MS) return 0;
+    if (intervalMs < 2 * DAY_MS) return 1;
+    if (intervalMs < 5 * DAY_MS) return 2;
+    if (intervalMs < 12 * DAY_MS) return 3;
+    if (intervalMs < 25 * DAY_MS) return 4;
+    if (intervalMs < 50 * DAY_MS) return 5;
+    return 6;
+  }
+
+  // Estimate Ebbinghaus memory retention R = e^(-t * 0.223 / scheduledInterval) in [1, 100]
+  // At t = scheduledInterval, R ≈ 80% (optimal review point); decays smoothly afterward.
   function getRetentionPercent(item, now = Date.now()) {
     if (item.isNew || !item.lastReviewedAt) {
       return 0;
     }
-    const elapsedHours = Math.max(0, (now - item.lastReviewedAt) / (1000 * 60 * 60));
-    const stage = STAGES[Math.min(item.level || 0, STAGES.length - 1)];
-    const stability = stage.stabilityHours;
-    const retention = Math.exp(-elapsedHours / stability) * 100;
+    const elapsedMs = Math.max(0, now - item.lastReviewedAt);
+    const scheduledMs = Math.max(
+      10 * 60 * 1000,
+      (item.nextReviewAt || item.lastReviewedAt) - item.lastReviewedAt
+    );
+    // Decay constant 0.223 => ~80% at scheduledMs, ~37% at 4.5x scheduledMs
+    const retention = Math.exp((-elapsedMs * 0.22314) / scheduledMs) * 100;
     return Math.max(1, Math.min(100, Math.round(retention)));
   }
 
@@ -53,35 +69,51 @@
     return !item.isNew && (item.level === 0 || item.wrongCount > item.correctCount);
   }
 
-  // Update SRS state after a matching quiz answer
-  // meta.quality: 'fluent' (default) | 'hesitant' (elimination / slow / edited)
+  // Fine-grained SM-2 + Ebbinghaus update
+  // meta.quality: 'fluent' (default) | 'hesitant' (elimination / slow / previously wrong)
   function recordAnswer(item, isCorrect, now = Date.now(), meta = {}) {
     const updated = Object.assign({}, item);
     updated.isNew = false;
     updated.lastReviewedAt = now;
     updated.updatedAt = now;
 
+    const prevIntervalMs = item.lastReviewedAt && item.nextReviewAt
+      ? Math.max(10 * 60 * 1000, item.nextReviewAt - item.lastReviewedAt)
+      : 0;
+
     if (isCorrect) {
       updated.correctCount = (updated.correctCount || 0) + 1;
+      const c = updated.correctCount;
+      const w = updated.wrongCount || 0;
+      // Accuracy-based ease multiplier (~0.75 to ~1.75)
+      const accuracy = (c + 1) / (c + w + 2);
+
       if (meta && meta.quality === 'hesitant') {
         updated.streak = 0;
-        const currentLevel = item.isNew ? 0 : (updated.level || 0);
-        updated.level = currentLevel >= 2 ? currentLevel - 1 : 0;
-        const hesitantIntervalMs = updated.level === 0
-          ? 2 * 60 * 60 * 1000 // 2 hours for Lv.0 hesitant
-          : STAGES[updated.level].intervalMs;
-        updated.nextReviewAt = now + hesitantIntervalMs;
+        const baseMs = prevIntervalMs > 0 ? prevIntervalMs * 0.45 : 2 * HOUR_MS;
+        const nextIntervalMs = Math.max(30 * 60 * 1000, Math.min(2 * DAY_MS, Math.round(baseMs)));
+        updated.level = intervalToLevel(nextIntervalMs);
+        updated.nextReviewAt = now + nextIntervalMs;
       } else {
         updated.streak = (updated.streak || 0) + 1;
-        const nextLevel = Math.min(STAGES.length - 1, (updated.level || 0) + 1);
-        updated.level = item.isNew ? 1 : nextLevel;
-        updated.nextReviewAt = now + STAGES[updated.level].intervalMs;
+        const ease = 0.75 + accuracy * 0.7 + Math.min(0.35, updated.streak * 0.07);
+        let nextIntervalMs;
+        if (item.isNew || prevIntervalMs < 6 * HOUR_MS) {
+          // First fluent graduation: 12h if prior errors, 20h-24h if clean
+          nextIntervalMs = w > 0 ? 12 * HOUR_MS : Math.round(22 * HOUR_MS * (0.9 + accuracy * 0.2));
+        } else {
+          nextIntervalMs = Math.min(120 * DAY_MS, Math.round(prevIntervalMs * (1.45 + ease * 0.55)));
+        }
+        updated.level = intervalToLevel(nextIntervalMs);
+        updated.nextReviewAt = now + nextIntervalMs;
       }
     } else {
       updated.wrongCount = (updated.wrongCount || 0) + 1;
       updated.streak = 0;
       updated.level = 0;
-      updated.nextReviewAt = now + STAGES[0].intervalMs;
+      // Repeated misses shorten re-test interval (10m -> 6m -> 3m)
+      const mins = Math.max(2, 10 - Math.min(8, (updated.wrongCount - 1) * 2));
+      updated.nextReviewAt = now + mins * 60 * 1000;
     }
 
     return updated;
@@ -91,16 +123,16 @@
     if (item.isNew) return '尚未測驗';
     const diff = (item.nextReviewAt || 0) - now;
     if (diff <= 0) {
-      const overdueHours = Math.floor(Math.abs(diff) / (1000 * 60 * 60));
+      const overdueHours = Math.floor(Math.abs(diff) / HOUR_MS);
       if (overdueHours < 1) return '現在到期';
       if (overdueHours < 24) return `已逾期 ${overdueHours} 小時`;
       return `已逾期 ${Math.floor(overdueHours / 24)} 天`;
     }
-    const mins = Math.ceil(diff / (1000 * 60));
+    const mins = Math.ceil(diff / (60 * 1000));
     if (mins < 60) return `${mins} 分鐘後`;
-    const hours = Math.ceil(diff / (1000 * 60 * 60));
+    const hours = Math.ceil(diff / HOUR_MS);
     if (hours < 24) return `${hours} 小時後`;
-    const days = Math.ceil(diff / (1000 * 60 * 60 * 24));
+    const days = Math.round((diff / DAY_MS) * 10) / 10;
     return `${days} 天後`;
   }
 
@@ -110,17 +142,12 @@
 
     const dueList = words
       .filter((w) => isDue(w, now))
-      .sort((a, b) => {
-        // Priority: lower retention first, then more overdue
-        const retDiff = getRetentionPercent(a, now) - getRetentionPercent(b, now);
-        if (retDiff !== 0) return retDiff;
-        return (a.nextReviewAt || 0) - (b.nextReviewAt || 0);
-      });
+      .sort((a, b) => getUrgencyScore(b, now) - getUrgencyScore(a, now));
 
     const newList = words.filter((w) => w.isNew);
     const weakList = words
       .filter((w) => isWeak(w))
-      .sort((a, b) => (b.wrongCount - a.wrongCount) || (getRetentionPercent(a, now) - getRetentionPercent(b, now)));
+      .sort((a, b) => getUrgencyScore(b, now) - getUrgencyScore(a, now));
 
     let selected = [];
     let dueCount = 0;
@@ -138,7 +165,6 @@
       selected = shuffled.slice(0, count);
       fillerCount = selected.length;
     } else {
-      // Default 'srs': Due -> New -> Lowest retention
       for (const w of dueList) {
         if (selected.length >= count) break;
         selected.push(w);
@@ -153,7 +179,7 @@
         const usedIds = new Set(selected.map((w) => w.id));
         const remaining = words
           .filter((w) => !usedIds.has(w.id))
-          .sort((a, b) => getRetentionPercent(a, now) - getRetentionPercent(b, now));
+          .sort((a, b) => getUrgencyScore(b, now) - getUrgencyScore(a, now));
         for (const w of remaining) {
           if (selected.length >= count) break;
           selected.push(w);
@@ -167,22 +193,22 @@
 
   // Higher score = more urgently needs review
   function getUrgencyScore(item, now = Date.now()) {
+    const wrongRatio = (item.wrongCount || 0) / ((item.correctCount || 0) + 1);
+    const retention = getRetentionPercent(item, now);
+
     if (!item.isNew && isDue(item, now)) {
-      // Overdue/due: 1000+ base, plus retention deficit and wrong penalty
-      const retention = getRetentionPercent(item, now);
-      const overdueHours = Math.max(0, (now - (item.nextReviewAt || now)) / (1000 * 60 * 60));
-      return 1000 + (100 - retention) * 3 + Math.min(500, overdueHours * 2) + (item.wrongCount || 0) * 15;
+      const scheduledMs = Math.max(10 * 60 * 1000, (item.nextReviewAt || now) - (item.lastReviewedAt || now));
+      const overdueRatio = Math.min(10, (now - (item.nextReviewAt || now)) / scheduledMs);
+      return 1200 + (100 - retention) * 4 + overdueRatio * 80 + wrongRatio * 120;
     }
     if (!item.isNew && item.level === 0) {
-      return 800 + (100 - getRetentionPercent(item, now)) + (item.wrongCount || 0) * 15;
+      return 900 + (100 - retention) * 2 + wrongRatio * 120;
     }
     if (item.isNew) {
-      return 600;
+      return 650;
     }
-    // Future scheduled: lower retention / sooner due = higher urgency
-    const retention = getRetentionPercent(item, now);
-    const hoursUntilDue = Math.max(0, ((item.nextReviewAt || now) - now) / (1000 * 60 * 60));
-    return Math.max(0, 500 - Math.min(400, hoursUntilDue) + (100 - retention));
+    const hoursUntilDue = Math.max(0, ((item.nextReviewAt || now) - now) / HOUR_MS);
+    return Math.max(0, 550 - Math.min(450, hoursUntilDue * 1.5) + (100 - retention) * 2 + wrongRatio * 60);
   }
 
   function sortByUrgency(words, now = Date.now()) {

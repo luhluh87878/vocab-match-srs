@@ -658,7 +658,7 @@
       summaryEl.classList.remove('hidden');
       const pct = Math.round((score / items.length) * 100);
       document.getElementById('mcq-summary-title').textContent = `選擇題測驗完成！答對 ${score} / ${items.length} 題（${pct}%）`;
-      document.getElementById('mcq-summary-desc').textContent = '本次選擇題練習不影響遺忘曲線紀錄。';
+      document.getElementById('mcq-summary-desc').textContent = '已依據作答結果更新艾賓浩斯遺忘曲線排程。';
       const retryBtn = document.getElementById('btn-mcq-retry-wrong');
       retryBtn.classList.toggle('hidden', state.mcq.wrongWords.length === 0);
       return;
@@ -672,7 +672,8 @@
     const dir = dirPref === 'mixed' ? (Math.random() < 0.5 ? 'en-to-zh' : 'zh-to-en') : dirPref;
     state.mcq.currentDir = dir;
     state.mcq.answered = false;
-    state.mcq.correctTapCount = 0;
+    state.mcq.currentHadWrong = false;
+    state.mcq.questionStartedAt = Date.now();
 
     document.getElementById('mcq-progress-text').textContent = `第 ${index + 1} / ${items.length} 題`;
     document.getElementById('mcq-score-text').textContent = `答對 ${score} 題`;
@@ -706,23 +707,7 @@
         : opt.word;
 
       btn.innerHTML = `<span class="mcq-option-key">${keys[i]}</span><span>${escapeHtml(labelText)}</span>`;
-      btn.addEventListener('click', () => {
-        if (!state.mcq.answered) {
-          handleMcqAnswer(opt.id, current.id);
-        } else if (opt.id === current.id) {
-          state.mcq.correctTapCount = (state.mcq.correctTapCount || 0) + 1;
-          if (state.mcq.correctTapCount >= 2) {
-            state.mcq.index++;
-            renderMcq();
-          }
-        }
-      });
-      btn.addEventListener('dblclick', () => {
-        if (state.mcq.answered && opt.id === current.id) {
-          state.mcq.index++;
-          renderMcq();
-        }
-      });
+      btn.addEventListener('click', () => handleMcqAnswer(opt.id, current.id, btn));
       optionsEl.appendChild(btn);
     });
 
@@ -730,50 +715,64 @@
     document.getElementById('btn-mcq-next').classList.add('hidden');
   }
 
-  function handleMcqAnswer(chosenId, correctId) {
+  function handleMcqAnswer(chosenId, correctId, clickedBtn) {
     if (state.mcq.answered) return;
-    state.mcq.answered = true;
-    state.mcq.correctTapCount = 0;
 
+    const now = Date.now();
     const isCorrect = chosenId === correctId;
-    const currentWord = state.mcq.items[state.mcq.index];
+    const wordIdx = state.words.findIndex((w) => w.id === correctId);
+    let currentWord = state.mcq.items[state.mcq.index];
 
-    if (isCorrect) {
+    if (!isCorrect) {
+      // Wrong: record error in SRS, flash brief red border, stay on the same question
+      if (wordIdx !== -1) {
+        currentWord = SRS.recordAnswer(state.words[wordIdx], false, now);
+        state.words[wordIdx] = currentWord;
+        saveWords([currentWord]);
+      }
+      if (!state.mcq.currentHadWrong && currentWord) {
+        state.mcq.wrongWords.push(currentWord);
+      }
+      state.mcq.currentHadWrong = true;
+
+      if (clickedBtn) {
+        clickedBtn.classList.remove('flash-wrong');
+        void clickedBtn.offsetWidth;
+        clickedBtn.classList.add('flash-wrong');
+        setTimeout(() => {
+          clickedBtn.classList.remove('flash-wrong');
+        }, 450);
+      }
+      return;
+    }
+
+    // Correct: lock question, update SRS, highlight green briefly, then auto-advance
+    state.mcq.answered = true;
+    const deltaMs = state.mcq.questionStartedAt ? Math.max(0, now - state.mcq.questionStartedAt) : 0;
+    const quality = (state.mcq.currentHadWrong || deltaMs > 6500) ? 'hesitant' : 'fluent';
+
+    if (wordIdx !== -1) {
+      currentWord = SRS.recordAnswer(state.words[wordIdx], true, now, { quality });
+      state.words[wordIdx] = currentWord;
+      saveWords([currentWord]);
+    }
+    if (!state.mcq.currentHadWrong) {
       state.mcq.score++;
-    } else if (currentWord) {
-      state.mcq.wrongWords.push(currentWord);
     }
 
     document.querySelectorAll('#mcq-options .mcq-option').forEach((btn) => {
+      btn.disabled = true;
       if (btn.dataset.id === correctId) {
         btn.classList.add('correct');
-        btn.disabled = false;
-        btn.style.cursor = 'pointer';
-      } else {
-        btn.disabled = true;
-        if (btn.dataset.id === chosenId && !isCorrect) {
-          btn.classList.add('wrong');
-        }
       }
     });
 
-    const fb = document.getElementById('mcq-feedback');
-    fb.classList.remove('hidden');
-    if (isCorrect) {
-      fb.className = 'result-banner good';
-      fb.textContent = '✓ 答對了！（點正確選項兩下可下一題）';
-    } else {
-      fb.className = 'result-banner warn';
-      const posTxt = currentWord && currentWord.pos ? `${currentWord.pos} ` : '';
-      const wordTxt = currentWord ? currentWord.word : '';
-      const meaningTxt = currentWord ? currentWord.meaning : '';
-      fb.textContent = `✗ 答錯了 — 正確答案：${wordTxt}（${posTxt}${meaningTxt}）（點正確選項兩下可下一題）`;
-    }
-
     document.getElementById('mcq-score-text').textContent = `答對 ${state.mcq.score} 題`;
-    const nextBtn = document.getElementById('btn-mcq-next');
-    nextBtn.textContent = state.mcq.index + 1 >= state.mcq.items.length ? '查看結果' : '下一題';
-    nextBtn.classList.remove('hidden');
+
+    setTimeout(() => {
+      state.mcq.index++;
+      renderMcq();
+    }, 280);
   }
 
   // ---------- Urgency Minimalist List ----------

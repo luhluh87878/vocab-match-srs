@@ -333,7 +333,7 @@ select:focus, input:focus, textarea:focus {
 /* 2-column Instant Quiz Arena */
 .quiz-arena {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 14px;
   align-items: start;
 }
@@ -375,10 +375,12 @@ select:focus, input:focus, textarea:focus {
 }
 
 .word-chip {
+  width: 100%;
+  height: 58px;
   background: var(--surface);
   border: 1.5px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 11px 12px;
+  padding: 8px 12px;
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
@@ -387,7 +389,9 @@ select:focus, input:focus, textarea:focus {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 14.5px;
+  font-size: 14px;
+  line-height: 1.3;
+  overflow: hidden;
   box-shadow: var(--shadow-sm);
 }
 
@@ -939,15 +943,16 @@ textarea {
 /* Responsive */
 @media (max-width: 980px) {
   .quiz-arena {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 10px;
   }
   .pool-panel {
     padding: 10px;
   }
   .word-chip {
-    padding: 9px 10px;
-    font-size: 13.5px;
+    height: 56px;
+    padding: 6px 10px;
+    font-size: 13px;
   }
   .two-col-grid {
     grid-template-columns: 1fr;
@@ -1090,10 +1095,15 @@ textarea {
   font-weight: 600;
 }
 
-.mcq-option.wrong {
+.mcq-option.wrong,
+.mcq-option.flash-wrong {
   border-color: var(--red);
   background: var(--red-soft);
   color: var(--red);
+}
+
+.mcq-option.flash-wrong {
+  animation: chipShake 0.28s ease;
 }
 
 .mcq-footer {
