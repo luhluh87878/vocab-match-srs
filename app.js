@@ -1111,14 +1111,34 @@
       renderUrgencyTab(false);
     });
 
-    function deleteWordById(id) {
+    function deleteWordById(id, clickedBtn) {
       state.words = state.words.filter((w) => w.id !== id);
       saveWords(false);
       if (window.FirebaseSync && window.FirebaseSync.getCurrentUser()) {
         window.FirebaseSync.deleteWordFromCloud(id);
       }
-      renderReviewTab(false);
-      renderUrgencyTab(false);
+
+      // Remove only the clicked row from DOM to prevent table rebuild jitter
+      if (clickedBtn) {
+        const tr = clickedBtn.closest('tr');
+        if (tr) tr.remove();
+      }
+
+      // Update counts without full table rebuild on the active tab
+      if (state.activeTab === 'urgency') {
+        const search = state.urgencySearch.trim().toLowerCase();
+        const total = state.words.length;
+        const filteredCount = search
+          ? state.words.filter((w) => `${w.word} ${w.pos || ''} ${w.meaning}`.toLowerCase().includes(search)).length
+          : total;
+        document.getElementById('urgency-total-count').textContent = search
+          ? `${filteredCount} / ${total} 筆`
+          : `${total} 筆`;
+        if (filteredCount === 0) renderUrgencyTab(false);
+      } else if (state.activeTab === 'review') {
+        renderReviewTab(false);
+      }
+
       startQuizRound();
       showToast('已刪除該單字');
     }
@@ -1126,7 +1146,7 @@
     document.getElementById('urgency-table-body').addEventListener('click', (e) => {
       const btn = e.target.closest('button[data-action="delete"]');
       if (!btn) return;
-      deleteWordById(btn.dataset.id);
+      deleteWordById(btn.dataset.id, btn);
     });
 
     document.getElementById('review-table-body').addEventListener('click', (e) => {
@@ -1135,7 +1155,7 @@
       const id = btn.dataset.id;
       const action = btn.dataset.action;
       if (action === 'delete') {
-        deleteWordById(id);
+        deleteWordById(id, btn);
       } else if (action === 'reset') {
         const idx = state.words.findIndex((w) => w.id === id);
         if (idx !== -1) {
