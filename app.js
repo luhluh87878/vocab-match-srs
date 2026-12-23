@@ -63,6 +63,7 @@
     reviewFilter: 'all',
     reviewSearch: '',
     reviewLimit: 80,
+    urgencySearch: '',
     urgencyLimit: 80
   };
 
@@ -842,8 +843,18 @@
   function renderUrgencyTab(resetLimit = true) {
     if (resetLimit) state.urgencyLimit = 80;
     const sorted = SRS.sortByUrgency(state.words, Date.now());
+    const search = state.urgencySearch.trim().toLowerCase();
+    const filtered = search
+      ? sorted.filter((w) => {
+          const hay = `${w.word} ${w.pos || ''} ${w.meaning}`.toLowerCase();
+          return hay.includes(search);
+        })
+      : sorted;
+
     const examples = loadExamplesMap();
-    document.getElementById('urgency-total-count').textContent = `${sorted.length} 筆`;
+    document.getElementById('urgency-total-count').textContent = search
+      ? `${filtered.length} / ${sorted.length} 筆`
+      : `${sorted.length} 筆`;
 
     const tbody = document.getElementById('urgency-table-body');
     tbody.innerHTML = '';
@@ -851,15 +862,15 @@
     const loadMoreWrap = document.getElementById('urgency-load-more-wrap');
     const loadMoreBtn = document.getElementById('btn-urgency-load-more');
 
-    if (!sorted.length) {
+    if (!filtered.length) {
       const tr = document.createElement('tr');
-      tr.innerHTML = `<td colspan="3" style="text-align:center;color:var(--text-muted);padding:24px;">目前字庫中沒有單字</td>`;
+      tr.innerHTML = `<td colspan="4" style="text-align:center;color:var(--text-muted);padding:24px;">${sorted.length ? '沒有符合搜尋條件的單字' : '目前字庫中沒有單字'}</td>`;
       tbody.appendChild(tr);
       loadMoreWrap.classList.add('hidden');
       return;
     }
 
-    const visible = sorted.slice(0, state.urgencyLimit);
+    const visible = filtered.slice(0, state.urgencyLimit);
     const frag = document.createDocumentFragment();
     visible.forEach((w) => {
       const ex = examples[String(w.word || '').trim().toLowerCase()];
@@ -871,12 +882,15 @@
         <td><strong>${escapeHtml(w.word)}</strong>${exHtml}</td>
         <td>${w.pos ? `<span class="pos-tag">${escapeHtml(w.pos)}</span>` : '—'}</td>
         <td>${escapeHtml(w.meaning)}</td>
+        <td style="white-space:nowrap;">
+          <button class="btn btn-ghost btn-sm text-danger" data-action="delete" data-id="${w.id}" type="button">刪除</button>
+        </td>
       `;
       frag.appendChild(tr);
     });
     tbody.appendChild(frag);
 
-    const remaining = sorted.length - visible.length;
+    const remaining = filtered.length - visible.length;
     if (remaining > 0) {
       loadMoreBtn.textContent = `顯示更多（還有 ${remaining} 筆）`;
       loadMoreWrap.classList.remove('hidden');
@@ -1080,6 +1094,13 @@
       searchTimer = setTimeout(() => renderReviewTab(), 180);
     });
 
+    let urgencySearchTimer = null;
+    document.getElementById('urgency-search').addEventListener('input', (e) => {
+      state.urgencySearch = e.target.value;
+      clearTimeout(urgencySearchTimer);
+      urgencySearchTimer = setTimeout(() => renderUrgencyTab(), 180);
+    });
+
     document.getElementById('btn-review-load-more').addEventListener('click', () => {
       state.reviewLimit += 80;
       renderReviewTab(false);
@@ -1090,20 +1111,31 @@
       renderUrgencyTab(false);
     });
 
+    function deleteWordById(id) {
+      state.words = state.words.filter((w) => w.id !== id);
+      saveWords(false);
+      if (window.FirebaseSync && window.FirebaseSync.getCurrentUser()) {
+        window.FirebaseSync.deleteWordFromCloud(id);
+      }
+      renderReviewTab(false);
+      renderUrgencyTab(false);
+      startQuizRound();
+      showToast('已刪除該單字');
+    }
+
+    document.getElementById('urgency-table-body').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-action="delete"]');
+      if (!btn) return;
+      deleteWordById(btn.dataset.id);
+    });
+
     document.getElementById('review-table-body').addEventListener('click', (e) => {
       const btn = e.target.closest('button[data-action]');
       if (!btn) return;
       const id = btn.dataset.id;
       const action = btn.dataset.action;
       if (action === 'delete') {
-        state.words = state.words.filter((w) => w.id !== id);
-        saveWords(false);
-        if (window.FirebaseSync && window.FirebaseSync.getCurrentUser()) {
-          window.FirebaseSync.deleteWordFromCloud(id);
-        }
-        renderReviewTab();
-        startQuizRound();
-        showToast('已刪除該單字');
+        deleteWordById(id);
       } else if (action === 'reset') {
         const idx = state.words.findIndex((w) => w.id === id);
         if (idx !== -1) {
