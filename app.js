@@ -643,9 +643,12 @@
   }
 
   let cachedVoices = [];
-  let activeAudio = null;
   let speakingBtn = null;
   let speakSeq = 0;
+  const sharedAudio = typeof Audio !== 'undefined' ? new Audio() : null;
+  if (sharedAudio) {
+    sharedAudio.preload = 'auto';
+  }
   const dictionaryAudioCache = new Map();
 
   function refreshSpeechVoices() {
@@ -690,48 +693,38 @@
     }
   }
 
-  async function resolveDictionaryAudioUrl(word) {
+  function prefetchDictionaryAudioUrl(word) {
     const key = word.toLowerCase();
-    if (dictionaryAudioCache.has(key)) {
-      return dictionaryAudioCache.get(key);
-    }
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), 1600) : null;
-    try {
-      const res = await fetch(
-        `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(key)}`,
-        controller ? { signal: controller.signal } : undefined
-      );
-      if (timer) clearTimeout(timer);
-      if (!res.ok) {
-        dictionaryAudioCache.set(key, null);
-        return null;
-      }
-      const data = await res.json();
-      const phonetics = [];
-      if (Array.isArray(data)) {
+    if (dictionaryAudioCache.has(key) || /\s/.test(key)) return;
+    dictionaryAudioCache.set(key, null);
+    fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(key)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!Array.isArray(data)) return;
+        const phonetics = [];
         data.forEach((entry) => {
           if (Array.isArray(entry.phonetics)) phonetics.push(...entry.phonetics);
         });
-      }
-      const usAudio = phonetics.find((p) => p.audio && /-us\.mp3/i.test(p.audio)) || phonetics.find((p) => p.audio);
-      const url = usAudio && usAudio.audio ? usAudio.audio : null;
-      dictionaryAudioCache.set(key, url);
-      return url;
-    } catch {
-      if (timer) clearTimeout(timer);
-      return null;
-    }
+        const usAudio = phonetics.find((p) => p.audio && /-us\.mp3/i.test(p.audio)) || phonetics.find((p) => p.audio);
+        if (usAudio && usAudio.audio) {
+          dictionaryAudioCache.set(key, usAudio.audio);
+        }
+      })
+      .catch(() => {});
   }
 
-  function speakWithNaturalTTS(clean) {
+  function speakWithNaturalTTS(clean, mySeq) {
     if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
-      clearSpeakingIndicator();
-      showToast('此裝置或瀏覽器目前不支援語音播放');
+      if (mySeq === speakSeq) {
+        clearSpeakingIndicator();
+        showToast('語音播放失敗，請確認裝置音量或網路連線');
+      }
       return;
     }
     try {
-      window.speechSynthesis.cancel();
+      if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+        window.speechSynthesis.cancel();
+      }
       if (window.speechSynthesis.paused) {
         window.speechSynthesis.resume();
       }
@@ -744,29 +737,56 @@
 
       let settled = false;
       const safetyTimer = setTimeout(() => {
-        if (!settled) clearSpeakingIndicator();
+        if (!settled && mySeq === speakSeq) clearSpeakingIndicator();
       }, 3500);
 
       utter.onend = () => {
         settled = true;
         clearTimeout(safetyTimer);
-        clearSpeakingIndicator();
+        if (mySeq === speakSeq) clearSpeakingIndicator();
       };
-      utter.onerror = () => {
+      utter.onerror = (ev) => {
         settled = true;
         clearTimeout(safetyTimer);
-        clearSpeakingIndicator();
-        showToast('此裝置或瀏覽器目前不支援語音播放');
+        if (mySeq === speakSeq) {
+          clearSpeakingIndicator();
+          if (ev && (ev.error === 'canceled' || ev.error === 'interrupted')) return;
+          showToast('語音播放失敗，請確認裝置音量或網路連線');
+        }
       };
 
       window.speechSynthesis.speak(utter);
     } catch {
-      clearSpeakingIndicator();
-      showToast('此裝置或瀏覽器目前不支援語音播放');
+      if (mySeq === speakSeq) {
+        clearSpeakingIndicator();
+        showToast('語音播放失敗，請確認裝置音量或網路連線');
+      }
     }
   }
 
-  async function speakWord(rawWord, btnEl) {
+  function playAudioUrlList(urls, idx, clean, mySeq) {
+    if (mySeq !== speakSeq) return;
+    if (!sharedAudio || idx >= urls.length) {
+      speakWithNaturalTTS(clean, mySeq);
+      return;
+    }
+    const url = urls[idx];
+    sharedAudio.onended = () => {
+      if (mySeq === speakSeq) clearSpeakingIndicator();
+    };
+    sharedAudio.onerror = () => {
+      if (mySeq === speakSeq) playAudioUrlList(urls, idx + 1, clean, mySeq);
+    };
+    sharedAudio.src = url;
+    const playPromise = sharedAudio.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {
+        if (mySeq === speakSeq) playAudioUrlList(urls, idx + 1, clean, mySeq);
+      });
+    }
+  }
+
+  function speakWord(rawWord, btnEl) {
     const clean = String(rawWord || '').replace(/\([^)]*\)/g, '').trim();
     if (!clean) return;
 
@@ -777,37 +797,22 @@
       speakingBtn = btnEl;
     }
 
-    if (activeAudio) {
-      activeAudio.pause();
-      activeAudio = null;
-    }
-    if ('speechSynthesis' in window) {
-      try { window.speechSynthesis.cancel(); } catch {}
+    if (sharedAudio) {
+      try { sharedAudio.pause(); } catch {}
     }
 
-    // 1. Prefer real human studio pronunciation for single English words
-    if (!/\s/.test(clean)) {
-      const audioUrl = await resolveDictionaryAudioUrl(clean);
-      if (mySeq !== speakSeq) return;
-      if (audioUrl) {
-        try {
-          activeAudio = new Audio(audioUrl);
-          activeAudio.onended = () => {
-            if (mySeq === speakSeq) clearSpeakingIndicator();
-          };
-          activeAudio.onerror = () => {
-            if (mySeq === speakSeq) speakWithNaturalTTS(clean);
-          };
-          await activeAudio.play();
-          return;
-        } catch {
-          if (mySeq !== speakSeq) return;
-        }
-      }
+    const cachedDictUrl = dictionaryAudioCache.get(clean.toLowerCase());
+    if (!cachedDictUrl) {
+      prefetchDictionaryAudioUrl(clean);
     }
 
-    // 2. Fallback to best available Natural/Neural Web Speech voice
-    speakWithNaturalTTS(clean);
+    // Build synchronous direct audio URLs so mobile user-gesture is preserved without awaiting fetch
+    const urls = [];
+    if (cachedDictUrl) urls.push(cachedDictUrl);
+    urls.push(`https://dict.youdao.com/dictvoice?audio=${encodeURIComponent(clean)}&type=2`);
+    urls.push(`https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(clean)}&tl=en-US&client=tw-ob`);
+
+    playAudioUrlList(urls, 0, clean, mySeq);
   }
 
   // ---------- MCQ Quiz ----------
