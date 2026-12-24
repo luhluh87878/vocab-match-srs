@@ -600,7 +600,7 @@
 
       const tr = document.createElement('tr');
       tr.innerHTML = `
-        <td><strong>${escapeHtml(w.word)}</strong></td>
+        <td><div class="word-cell-flex"><strong>${escapeHtml(w.word)}</strong>${renderSpeakBtn(w.word)}</div></td>
         <td>${w.pos ? `<span class="pos-tag">${escapeHtml(w.pos)}</span> ` : ''}${escapeHtml(w.meaning)}</td>
         <td><span class="badge-stage ${due ? 'badge-due' : ''}">${stageLabel}</span></td>
         <td>
@@ -635,6 +635,123 @@
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
+  }
+
+  function renderSpeakBtn(word) {
+    const safeWord = escapeHtml(word);
+    return `<button class="btn-speak" data-action="speak" data-word="${safeWord}" type="button" title="發音" aria-label="播放 ${safeWord} 發音"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg></button>`;
+  }
+
+  let cachedVoices = [];
+  let activeAudio = null;
+  let speakingBtn = null;
+
+  function refreshSpeechVoices() {
+    if ('speechSynthesis' in window) {
+      cachedVoices = window.speechSynthesis.getVoices() || [];
+    }
+  }
+  if ('speechSynthesis' in window) {
+    refreshSpeechVoices();
+    if (typeof window.speechSynthesis.addEventListener === 'function') {
+      window.speechSynthesis.addEventListener('voiceschanged', refreshSpeechVoices);
+    } else {
+      window.speechSynthesis.onvoiceschanged = refreshSpeechVoices;
+    }
+  }
+
+  function pickEnglishVoice() {
+    if (!cachedVoices.length) refreshSpeechVoices();
+    const enUS = cachedVoices.filter((v) => /^en[-_]US$/i.test(v.lang));
+    const preferredNames = ['Google US English', 'Samantha', 'Alex', 'Jenny', 'Aria', 'Natural'];
+    for (const name of preferredNames) {
+      const match = enUS.find((v) => v.name.includes(name));
+      if (match) return match;
+    }
+    return enUS[0] || cachedVoices.find((v) => /^en([-_]|$)/i.test(v.lang)) || null;
+  }
+
+  function clearSpeakingIndicator() {
+    if (speakingBtn) {
+      speakingBtn.classList.remove('speaking');
+      speakingBtn = null;
+    }
+  }
+
+  async function playFallbackDictionaryAudio(word, btnEl) {
+    try {
+      const res = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      const phonetics = Array.isArray(data) && data[0] && Array.isArray(data[0].phonetics) ? data[0].phonetics : [];
+      const usAudio = phonetics.find((p) => p.audio && /-us\.mp3/i.test(p.audio)) || phonetics.find((p) => p.audio);
+      if (!usAudio || !usAudio.audio) throw new Error('No audio');
+      if (activeAudio) {
+        activeAudio.pause();
+        activeAudio = null;
+      }
+      activeAudio = new Audio(usAudio.audio);
+      activeAudio.onended = clearSpeakingIndicator;
+      activeAudio.onerror = clearSpeakingIndicator;
+      await activeAudio.play();
+    } catch {
+      clearSpeakingIndicator();
+      showToast('此裝置或瀏覽器目前不支援語音播放');
+    }
+  }
+
+  function speakWord(rawWord, btnEl) {
+    const clean = String(rawWord || '').replace(/\([^)]*\)/g, '').trim();
+    if (!clean) return;
+
+    clearSpeakingIndicator();
+    if (btnEl) {
+      btnEl.classList.add('speaking');
+      speakingBtn = btnEl;
+    }
+
+    if (activeAudio) {
+      activeAudio.pause();
+      activeAudio = null;
+    }
+
+    if ('speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined') {
+      try {
+        window.speechSynthesis.cancel();
+        if (window.speechSynthesis.paused) {
+          window.speechSynthesis.resume();
+        }
+        const utter = new SpeechSynthesisUtterance(clean);
+        utter.lang = 'en-US';
+        utter.rate = 0.9;
+        utter.pitch = 1;
+        const voice = pickEnglishVoice();
+        if (voice) utter.voice = voice;
+
+        let settled = false;
+        const safetyTimer = setTimeout(() => {
+          if (!settled) clearSpeakingIndicator();
+        }, 3500);
+
+        utter.onend = () => {
+          settled = true;
+          clearTimeout(safetyTimer);
+          clearSpeakingIndicator();
+        };
+        utter.onerror = () => {
+          settled = true;
+          clearTimeout(safetyTimer);
+          playFallbackDictionaryAudio(clean, btnEl);
+        };
+
+        window.speechSynthesis.speak(utter);
+        return;
+      } catch {
+        // Fall through to dictionary audio
+      }
+    }
+
+    playFallbackDictionaryAudio(clean, btnEl);
   }
 
   // ---------- MCQ Quiz ----------
@@ -879,7 +996,7 @@
         : '';
       const tr = document.createElement('tr');
       tr.innerHTML = `
-        <td><strong>${escapeHtml(w.word)}</strong>${exHtml}</td>
+        <td><div class="word-cell-flex"><strong>${escapeHtml(w.word)}</strong>${renderSpeakBtn(w.word)}</div>${exHtml}</td>
         <td>${w.pos ? `<span class="pos-tag">${escapeHtml(w.pos)}</span>` : '—'}</td>
         <td>${escapeHtml(w.meaning)}</td>
         <td style="white-space:nowrap;">
@@ -1144,9 +1261,14 @@
     }
 
     document.getElementById('urgency-table-body').addEventListener('click', (e) => {
-      const btn = e.target.closest('button[data-action="delete"]');
+      const btn = e.target.closest('button[data-action]');
       if (!btn) return;
-      deleteWordById(btn.dataset.id, btn);
+      const action = btn.dataset.action;
+      if (action === 'speak') {
+        speakWord(btn.dataset.word, btn);
+      } else if (action === 'delete') {
+        deleteWordById(btn.dataset.id, btn);
+      }
     });
 
     document.getElementById('review-table-body').addEventListener('click', (e) => {
@@ -1154,7 +1276,9 @@
       if (!btn) return;
       const id = btn.dataset.id;
       const action = btn.dataset.action;
-      if (action === 'delete') {
+      if (action === 'speak') {
+        speakWord(btn.dataset.word, btn);
+      } else if (action === 'delete') {
         deleteWordById(id, btn);
       } else if (action === 'reset') {
         const idx = state.words.findIndex((w) => w.id === id);
