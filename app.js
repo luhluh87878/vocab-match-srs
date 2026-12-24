@@ -1370,17 +1370,25 @@
       startQuizRound();
     });
 
-    document.getElementById('btn-clear-all-words').addEventListener('click', () => {
-      if (!confirm('確定要清空整個單字庫與學習紀錄嗎？建議先匯出備份。')) return;
+    function clearAllWords() {
+      if (!state.words.length) {
+        showToast('目前字庫已經是空的');
+        return;
+      }
+      if (!confirm(`確定要刪除全部 ${state.words.length} 個單字與學習紀錄嗎？此動作無法復原，建議先匯出備份。`)) return;
       state.words = [];
       saveWords(false);
       if (window.FirebaseSync && window.FirebaseSync.getCurrentUser()) {
         window.FirebaseSync.clearAllWordsFromCloud();
       }
       renderReviewTab();
+      renderUrgencyTab();
       startQuizRound();
-      showToast('已清空單字庫');
-    });
+      showToast('已刪除全部單字');
+    }
+
+    document.getElementById('btn-clear-all-words').addEventListener('click', clearAllWords);
+    document.getElementById('btn-urgency-clear-all-words').addEventListener('click', clearAllWords);
 
     // Google Sign-In / Sign-Out
     document.getElementById('btn-google-signin').addEventListener('click', async () => {
