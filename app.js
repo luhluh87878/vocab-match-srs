@@ -645,6 +645,8 @@
   let cachedVoices = [];
   let activeAudio = null;
   let speakingBtn = null;
+  let speakSeq = 0;
+  const dictionaryAudioCache = new Map();
 
   function refreshSpeechVoices() {
     if ('speechSynthesis' in window) {
@@ -663,12 +665,22 @@
   function pickEnglishVoice() {
     if (!cachedVoices.length) refreshSpeechVoices();
     const enUS = cachedVoices.filter((v) => /^en[-_]US$/i.test(v.lang));
-    const preferredNames = ['Google US English', 'Samantha', 'Alex', 'Jenny', 'Aria', 'Natural'];
-    for (const name of preferredNames) {
-      const match = enUS.find((v) => v.name.includes(name));
+    const enAll = cachedVoices.filter((v) => /^en([-_]|$)/i.test(v.lang));
+    const pool = enUS.length ? enUS : enAll;
+    const preferredPatterns = [
+      /Natural/i,
+      /Online.*Natural/i,
+      /Neural/i,
+      /Premium/i,
+      /Enhanced/i,
+      /Google US English/i,
+      /Jenny|Aria|Guy|Ava|Zoe|Samantha|Alex/i
+    ];
+    for (const pattern of preferredPatterns) {
+      const match = pool.find((v) => pattern.test(v.name));
       if (match) return match;
     }
-    return enUS[0] || cachedVoices.find((v) => /^en([-_]|$)/i.test(v.lang)) || null;
+    return enUS[0] || enAll[0] || null;
   }
 
   function clearSpeakingIndicator() {
@@ -678,32 +690,87 @@
     }
   }
 
-  async function playFallbackDictionaryAudio(word, btnEl) {
+  async function resolveDictionaryAudioUrl(word) {
+    const key = word.toLowerCase();
+    if (dictionaryAudioCache.has(key)) {
+      return dictionaryAudioCache.get(key);
+    }
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 1600) : null;
     try {
-      const res = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`);
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const data = await res.json();
-      const phonetics = Array.isArray(data) && data[0] && Array.isArray(data[0].phonetics) ? data[0].phonetics : [];
-      const usAudio = phonetics.find((p) => p.audio && /-us\.mp3/i.test(p.audio)) || phonetics.find((p) => p.audio);
-      if (!usAudio || !usAudio.audio) throw new Error('No audio');
-      if (activeAudio) {
-        activeAudio.pause();
-        activeAudio = null;
+      const res = await fetch(
+        `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(key)}`,
+        controller ? { signal: controller.signal } : undefined
+      );
+      if (timer) clearTimeout(timer);
+      if (!res.ok) {
+        dictionaryAudioCache.set(key, null);
+        return null;
       }
-      activeAudio = new Audio(usAudio.audio);
-      activeAudio.onended = clearSpeakingIndicator;
-      activeAudio.onerror = clearSpeakingIndicator;
-      await activeAudio.play();
+      const data = await res.json();
+      const phonetics = [];
+      if (Array.isArray(data)) {
+        data.forEach((entry) => {
+          if (Array.isArray(entry.phonetics)) phonetics.push(...entry.phonetics);
+        });
+      }
+      const usAudio = phonetics.find((p) => p.audio && /-us\.mp3/i.test(p.audio)) || phonetics.find((p) => p.audio);
+      const url = usAudio && usAudio.audio ? usAudio.audio : null;
+      dictionaryAudioCache.set(key, url);
+      return url;
+    } catch {
+      if (timer) clearTimeout(timer);
+      return null;
+    }
+  }
+
+  function speakWithNaturalTTS(clean) {
+    if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
+      clearSpeakingIndicator();
+      showToast('此裝置或瀏覽器目前不支援語音播放');
+      return;
+    }
+    try {
+      window.speechSynthesis.cancel();
+      if (window.speechSynthesis.paused) {
+        window.speechSynthesis.resume();
+      }
+      const utter = new SpeechSynthesisUtterance(clean);
+      utter.lang = 'en-US';
+      utter.rate = 0.92;
+      utter.pitch = 1;
+      const voice = pickEnglishVoice();
+      if (voice) utter.voice = voice;
+
+      let settled = false;
+      const safetyTimer = setTimeout(() => {
+        if (!settled) clearSpeakingIndicator();
+      }, 3500);
+
+      utter.onend = () => {
+        settled = true;
+        clearTimeout(safetyTimer);
+        clearSpeakingIndicator();
+      };
+      utter.onerror = () => {
+        settled = true;
+        clearTimeout(safetyTimer);
+        clearSpeakingIndicator();
+        showToast('此裝置或瀏覽器目前不支援語音播放');
+      };
+
+      window.speechSynthesis.speak(utter);
     } catch {
       clearSpeakingIndicator();
       showToast('此裝置或瀏覽器目前不支援語音播放');
     }
   }
 
-  function speakWord(rawWord, btnEl) {
+  async function speakWord(rawWord, btnEl) {
     const clean = String(rawWord || '').replace(/\([^)]*\)/g, '').trim();
     if (!clean) return;
 
+    const mySeq = ++speakSeq;
     clearSpeakingIndicator();
     if (btnEl) {
       btnEl.classList.add('speaking');
@@ -714,44 +781,33 @@
       activeAudio.pause();
       activeAudio = null;
     }
+    if ('speechSynthesis' in window) {
+      try { window.speechSynthesis.cancel(); } catch {}
+    }
 
-    if ('speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined') {
-      try {
-        window.speechSynthesis.cancel();
-        if (window.speechSynthesis.paused) {
-          window.speechSynthesis.resume();
+    // 1. Prefer real human studio pronunciation for single English words
+    if (!/\s/.test(clean)) {
+      const audioUrl = await resolveDictionaryAudioUrl(clean);
+      if (mySeq !== speakSeq) return;
+      if (audioUrl) {
+        try {
+          activeAudio = new Audio(audioUrl);
+          activeAudio.onended = () => {
+            if (mySeq === speakSeq) clearSpeakingIndicator();
+          };
+          activeAudio.onerror = () => {
+            if (mySeq === speakSeq) speakWithNaturalTTS(clean);
+          };
+          await activeAudio.play();
+          return;
+        } catch {
+          if (mySeq !== speakSeq) return;
         }
-        const utter = new SpeechSynthesisUtterance(clean);
-        utter.lang = 'en-US';
-        utter.rate = 0.9;
-        utter.pitch = 1;
-        const voice = pickEnglishVoice();
-        if (voice) utter.voice = voice;
-
-        let settled = false;
-        const safetyTimer = setTimeout(() => {
-          if (!settled) clearSpeakingIndicator();
-        }, 3500);
-
-        utter.onend = () => {
-          settled = true;
-          clearTimeout(safetyTimer);
-          clearSpeakingIndicator();
-        };
-        utter.onerror = () => {
-          settled = true;
-          clearTimeout(safetyTimer);
-          playFallbackDictionaryAudio(clean, btnEl);
-        };
-
-        window.speechSynthesis.speak(utter);
-        return;
-      } catch {
-        // Fall through to dictionary audio
       }
     }
 
-    playFallbackDictionaryAudio(clean, btnEl);
+    // 2. Fallback to best available Natural/Neural Web Speech voice
+    speakWithNaturalTTS(clean);
   }
 
   // ---------- MCQ Quiz ----------
