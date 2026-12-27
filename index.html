@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261224a" />
+  <link rel="stylesheet" href="styles.css?v=20261227a" />
 </head>
 <body>
   <div class="app-shell">
@@ -238,8 +238,23 @@
           </div>
 
           <div class="table-search-actions" style="margin-bottom: 12px; justify-content: space-between; flex-wrap: wrap;">
-            <input type="search" id="urgency-search" placeholder="搜尋英文、詞性或中文..." style="width:100%;max-width:340px;" />
-            <button class="btn btn-ghost btn-sm text-danger" id="btn-urgency-clear-all-words" type="button">一鍵刪除全部單字</button>
+            <input type="search" id="urgency-search" placeholder="搜尋英文、詞性或中文..." style="width:100%;max-width:280px;" />
+            <div class="urgency-autodelete-group">
+              <label class="urgency-autodelete-wrap" for="urgency-auto-delete-level">
+                <span class="muted-text" style="font-size:12.5px;white-space:nowrap;">達標自動刪除：</span>
+                <select id="urgency-auto-delete-level" aria-label="達到指定熟練度等級自動從單字庫刪除">
+                  <option value="">不選擇</option>
+                  <option value="0">Lv.0 待加強（約 10 分鐘～12 小時重複）</option>
+                  <option value="1">Lv.1 初記（約 12 小時～1 天重複）</option>
+                  <option value="2">Lv.2 短期（約 2～4 天重複）</option>
+                  <option value="3">Lv.3 鞏固（約 5～10 天重複）</option>
+                  <option value="4">Lv.4 熟練（約 12～24 天重複）</option>
+                  <option value="5">Lv.5 長期（約 26～49 天重複）</option>
+                  <option value="6">Lv.6 永久（約 50+ 天重複）</option>
+                </select>
+              </label>
+              <button class="btn btn-ghost btn-sm text-danger" id="btn-urgency-clear-all-words" type="button">一鍵刪除全部單字</button>
+            </div>
           </div>
 
           <div class="table-wrap">
@@ -472,9 +487,9 @@
 
   <section id="print-sheet" class="print-only" aria-hidden="true"></section>
 
-  <script src="srs.js?v=20261224d"></script>
-  <script src="parser.js?v=20261224d"></script>
-  <script src="app.js?v=20261224d"></script>
-  <script type="module" src="firebase-sync.js?v=20261224d"></script>
+  <script src="srs.js?v=20261227a"></script>
+  <script src="parser.js?v=20261227a"></script>
+  <script src="app.js?v=20261227a"></script>
+  <script type="module" src="firebase-sync.js?v=20261227a"></script>
 </body>
 </html>

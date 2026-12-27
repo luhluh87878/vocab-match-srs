@@ -4,6 +4,28 @@
 
   const STORAGE_KEY = 'vocab_match_srs_words_v1';
   const EXAMPLES_STORAGE_KEY = 'vocab_match_srs_examples_v1';
+  const AUTO_DELETE_LEVEL_KEY = 'vocab_match_srs_auto_delete_level_v1';
+
+  function getAutoDeleteLevel() {
+    try {
+      const raw = localStorage.getItem(AUTO_DELETE_LEVEL_KEY);
+      if (raw === null || raw === '') return null;
+      const n = parseInt(raw, 10);
+      return Number.isInteger(n) && n >= 0 && n <= 6 ? n : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function setAutoDeleteLevel(val) {
+    try {
+      if (val === null || val === '') {
+        localStorage.removeItem(AUTO_DELETE_LEVEL_KEY);
+      } else {
+        localStorage.setItem(AUTO_DELETE_LEVEL_KEY, String(val));
+      }
+    } catch (_) {}
+  }
 
   function loadExamplesMap() {
     try {
@@ -88,11 +110,33 @@
   }
 
   function saveWords(syncChangedWords = true) {
+    const autoLevel = getAutoDeleteLevel();
+    if (autoLevel !== null && syncChangedWords !== false) {
+      const toRemove = state.words.filter((w) => !w.isNew && (w.level || 0) >= autoLevel);
+      if (toRemove.length > 0) {
+        const removeIds = new Set(toRemove.map((w) => w.id));
+        state.words = state.words.filter((w) => !removeIds.has(w.id));
+        if (Array.isArray(syncChangedWords)) {
+          syncChangedWords = syncChangedWords.filter((w) => !removeIds.has(w.id));
+        }
+        if (window.FirebaseSync && window.FirebaseSync.getCurrentUser()) {
+          toRemove.forEach((w) => window.FirebaseSync.deleteWordFromCloud(w.id));
+        }
+        showToast(
+          toRemove.length === 1
+            ? `「${toRemove[0].word}」已達 Lv.${autoLevel}，已自動從字庫刪除`
+            : `已自動從字庫刪除 ${toRemove.length} 個達 Lv.${autoLevel} 的單字`
+        );
+      }
+    }
+
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state.words));
     updateDueBadge();
     if (syncChangedWords && window.FirebaseSync && window.FirebaseSync.getCurrentUser()) {
       const list = Array.isArray(syncChangedWords) ? syncChangedWords : state.words;
-      window.FirebaseSync.syncWordsToCloud(list);
+      if (list.length > 0) {
+        window.FirebaseSync.syncWordsToCloud(list);
+      }
     }
   }
 
@@ -1389,6 +1433,45 @@
 
     document.getElementById('btn-clear-all-words').addEventListener('click', clearAllWords);
     document.getElementById('btn-urgency-clear-all-words').addEventListener('click', clearAllWords);
+
+    const autoDeleteSelect = document.getElementById('urgency-auto-delete-level');
+    if (autoDeleteSelect) {
+      const savedLevel = getAutoDeleteLevel();
+      autoDeleteSelect.value = savedLevel !== null ? String(savedLevel) : '';
+      autoDeleteSelect.addEventListener('change', (e) => {
+        const val = e.target.value;
+        const prevLevel = getAutoDeleteLevel();
+        if (val === '') {
+          setAutoDeleteLevel('');
+          showToast('已關閉達標自動刪除');
+          return;
+        }
+        const targetLevel = parseInt(val, 10);
+        if (!Number.isInteger(targetLevel) || targetLevel < 0 || targetLevel > 6) return;
+
+        const matching = state.words.filter((w) => !w.isNew && (w.level || 0) >= targetLevel);
+        if (matching.length > 0) {
+          if (!confirm(`目前有 ${matching.length} 個單字已達到 Lv.${targetLevel}，確定立即從單字庫中刪除，並在之後達標時自動移除嗎？`)) {
+            autoDeleteSelect.value = prevLevel !== null ? String(prevLevel) : '';
+            return;
+          }
+          const removeIds = new Set(matching.map((w) => w.id));
+          state.words = state.words.filter((w) => !removeIds.has(w.id));
+          setAutoDeleteLevel(targetLevel);
+          saveWords(false);
+          if (window.FirebaseSync && window.FirebaseSync.getCurrentUser()) {
+            matching.forEach((w) => window.FirebaseSync.deleteWordFromCloud(w.id));
+          }
+          renderUrgencyTab();
+          renderReviewTab();
+          startQuizRound();
+          showToast(`已刪除 ${matching.length} 個達 Lv.${targetLevel} 單字，並開啟自動刪除`);
+        } else {
+          setAutoDeleteLevel(targetLevel);
+          showToast(`已設定：達到 Lv.${targetLevel} 的單字將自動從字庫刪除`);
+        }
+      });
+    }
 
     // Google Sign-In / Sign-Out
     document.getElementById('btn-google-signin').addEventListener('click', async () => {

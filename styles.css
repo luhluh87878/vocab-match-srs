@@ -1125,6 +1125,29 @@ textarea {
   font-size: 14.5px;
 }
 
+.urgency-autodelete-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.urgency-autodelete-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.urgency-autodelete-wrap select {
+  padding: 6px 10px;
+  font-size: 13px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  max-width: 100%;
+}
+
 .word-cell-flex {
   display: inline-flex;
   align-items: center;
