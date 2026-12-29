@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261227a" />
+  <link rel="stylesheet" href="styles.css?v=20261229a" />
 </head>
 <body>
   <div class="app-shell">
@@ -216,6 +216,9 @@
               <p class="muted-text">由最急需複習到最熟練排序，僅顯示英文、詞性與中文（含已套用的例句）。</p>
             </div>
             <div class="urgency-actions">
+              <button class="btn btn-secondary btn-sm" id="btn-urgency-read-aloud" type="button">
+                朗讀前 50 題
+              </button>
               <button class="btn btn-primary btn-sm" id="btn-copy-example-prompt" type="button">
                 複製前 20 題 AI 造句提示詞
               </button>
@@ -487,9 +490,9 @@
 
   <section id="print-sheet" class="print-only" aria-hidden="true"></section>
 
-  <script src="srs.js?v=20261227a"></script>
-  <script src="parser.js?v=20261227a"></script>
-  <script src="app.js?v=20261227a"></script>
-  <script type="module" src="firebase-sync.js?v=20261227a"></script>
+  <script src="srs.js?v=20261229a"></script>
+  <script src="parser.js?v=20261229a"></script>
+  <script src="app.js?v=20261229a"></script>
+  <script type="module" src="firebase-sync.js?v=20261229a"></script>
 </body>
 </html>

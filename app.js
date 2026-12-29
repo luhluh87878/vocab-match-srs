@@ -730,6 +730,25 @@
     return enUS[0] || enAll[0] || null;
   }
 
+  function pickChineseVoice() {
+    if (!cachedVoices.length) refreshSpeechVoices();
+    const zhTW = cachedVoices.filter((v) => /^zh[-_](TW|Hant)$/i.test(v.lang));
+    const zhAll = cachedVoices.filter((v) => /^zh([-_]|$)/i.test(v.lang));
+    const pool = zhTW.length ? zhTW : zhAll;
+    const preferredPatterns = [
+      /Natural/i,
+      /Online.*Natural/i,
+      /Neural/i,
+      /Google.*國語|Google.*臺灣/i,
+      /HsiaoChen|HsiaoYu|YunJhe|Meijia|Yating|HanHan|Zhiwei/i
+    ];
+    for (const pattern of preferredPatterns) {
+      const match = pool.find((v) => pattern.test(v.name));
+      if (match) return match;
+    }
+    return zhTW[0] || zhAll[0] || null;
+  }
+
   function clearSpeakingIndicator() {
     if (speakingBtn) {
       speakingBtn.classList.remove('speaking');
@@ -757,12 +776,16 @@
       .catch(() => {});
   }
 
-  function speakWithNaturalTTS(clean, mySeq) {
-    if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
-      if (mySeq === speakSeq) {
-        clearSpeakingIndicator();
+  function speakWithNaturalTTS(clean, mySeq, langCode = 'en-US', onDone = null) {
+    const finish = (failed = false) => {
+      if (mySeq === speakSeq) clearSpeakingIndicator();
+      if (failed && mySeq === speakSeq && !onDone) {
         showToast('語音播放失敗，請確認裝置音量或網路連線');
       }
+      if (onDone) onDone();
+    };
+    if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
+      finish(true);
       return;
     }
     try {
@@ -773,64 +796,93 @@
         window.speechSynthesis.resume();
       }
       const utter = new SpeechSynthesisUtterance(clean);
-      utter.lang = 'en-US';
-      utter.rate = 0.92;
+      utter.lang = langCode;
+      utter.rate = langCode.startsWith('zh') ? 0.96 : 0.92;
       utter.pitch = 1;
-      const voice = pickEnglishVoice();
+      const voice = langCode.startsWith('zh') ? pickChineseVoice() : pickEnglishVoice();
       if (voice) utter.voice = voice;
 
       let settled = false;
       const safetyTimer = setTimeout(() => {
-        if (!settled && mySeq === speakSeq) clearSpeakingIndicator();
-      }, 3500);
+        if (!settled) {
+          settled = true;
+          finish(false);
+        }
+      }, 4500);
 
       utter.onend = () => {
+        if (settled) return;
         settled = true;
         clearTimeout(safetyTimer);
-        if (mySeq === speakSeq) clearSpeakingIndicator();
+        finish(false);
       };
       utter.onerror = (ev) => {
+        if (settled) return;
         settled = true;
         clearTimeout(safetyTimer);
-        if (mySeq === speakSeq) {
-          clearSpeakingIndicator();
-          if (ev && (ev.error === 'canceled' || ev.error === 'interrupted')) return;
-          showToast('語音播放失敗，請確認裝置音量或網路連線');
-        }
+        const isCancel = ev && (ev.error === 'canceled' || ev.error === 'interrupted');
+        finish(!isCancel);
       };
 
       window.speechSynthesis.speak(utter);
     } catch {
-      if (mySeq === speakSeq) {
-        clearSpeakingIndicator();
-        showToast('語音播放失敗，請確認裝置音量或網路連線');
-      }
+      finish(true);
     }
   }
 
-  function playAudioUrlList(urls, idx, clean, mySeq) {
-    if (mySeq !== speakSeq) return;
+  function playAudioUrlList(urls, idx, clean, mySeq, langCode = 'en-US', onDone = null) {
+    if (mySeq !== speakSeq) {
+      if (onDone) onDone();
+      return;
+    }
     if (!sharedAudio || idx >= urls.length) {
-      speakWithNaturalTTS(clean, mySeq);
+      speakWithNaturalTTS(clean, mySeq, langCode, onDone);
       return;
     }
     const url = urls[idx];
+    let handled = false;
+    const nextTry = () => {
+      if (handled) return;
+      handled = true;
+      if (mySeq === speakSeq) {
+        playAudioUrlList(urls, idx + 1, clean, mySeq, langCode, onDone);
+      } else if (onDone) {
+        onDone();
+      }
+    };
     sharedAudio.onended = () => {
+      if (handled) return;
+      handled = true;
       if (mySeq === speakSeq) clearSpeakingIndicator();
+      if (onDone) onDone();
     };
-    sharedAudio.onerror = () => {
-      if (mySeq === speakSeq) playAudioUrlList(urls, idx + 1, clean, mySeq);
-    };
+    sharedAudio.onerror = nextTry;
     sharedAudio.src = url;
     const playPromise = sharedAudio.play();
     if (playPromise && typeof playPromise.catch === 'function') {
-      playPromise.catch(() => {
-        if (mySeq === speakSeq) playAudioUrlList(urls, idx + 1, clean, mySeq);
-      });
+      playPromise.catch(nextTry);
     }
   }
 
+  function buildAudioUrls(clean, lang) {
+    if (lang === 'zh') {
+      return [
+        `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(clean)}&tl=zh-TW&client=tw-ob`
+      ];
+    }
+    const cachedDictUrl = dictionaryAudioCache.get(clean.toLowerCase());
+    if (!cachedDictUrl) {
+      prefetchDictionaryAudioUrl(clean);
+    }
+    const urls = [];
+    if (cachedDictUrl) urls.push(cachedDictUrl);
+    urls.push(`https://dict.youdao.com/dictvoice?audio=${encodeURIComponent(clean)}&type=2`);
+    urls.push(`https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(clean)}&tl=en-US&client=tw-ob`);
+    return urls;
+  }
+
   function speakWord(rawWord, btnEl) {
+    if (isReadingAloud) stopReadAloud(false);
     const clean = String(rawWord || '').replace(/\([^)]*\)/g, '').trim();
     if (!clean) return;
 
@@ -845,18 +897,127 @@
       try { sharedAudio.pause(); } catch {}
     }
 
-    const cachedDictUrl = dictionaryAudioCache.get(clean.toLowerCase());
-    if (!cachedDictUrl) {
-      prefetchDictionaryAudioUrl(clean);
+    const urls = buildAudioUrls(clean, 'en');
+    playAudioUrlList(urls, 0, clean, mySeq, 'en-US');
+  }
+
+  // ---------- Loop Read-Aloud (Top 50 Urgent Words: EN -> ZH -> EN -> ZH) ----------
+  let isReadingAloud = false;
+  let readAloudRunId = 0;
+  let currentReadingWordId = null;
+  let readAloudSleepTimer = null;
+
+  function updateReadAloudUI(index = 0, total = 0, wordText = '') {
+    const btn = document.getElementById('btn-urgency-read-aloud');
+    if (btn) {
+      if (isReadingAloud) {
+        btn.classList.add('btn-reading-active');
+        btn.textContent = total > 0 ? `停止朗讀 (${index + 1}/${total} · ${wordText})` : '停止朗讀';
+      } else {
+        btn.classList.remove('btn-reading-active');
+        btn.textContent = '朗讀前 50 題';
+      }
+    }
+    document.querySelectorAll('#urgency-table-body tr.reading-row').forEach((tr) => tr.classList.remove('reading-row'));
+    if (isReadingAloud && currentReadingWordId) {
+      const activeRow = document.querySelector(`#urgency-table-body tr[data-word-id="${currentReadingWordId}"]`);
+      if (activeRow) activeRow.classList.add('reading-row');
+    }
+  }
+
+  function waitMs(ms, runId) {
+    return new Promise((resolve) => {
+      readAloudSleepTimer = setTimeout(() => {
+        readAloudSleepTimer = null;
+        resolve(runId === readAloudRunId && isReadingAloud);
+      }, ms);
+    });
+  }
+
+  function playSegmentAsync(rawText, lang, mySeq) {
+    const clean = lang === 'zh'
+      ? String(rawText || '').replace(/\//g, '，').trim()
+      : String(rawText || '').replace(/\([^)]*\)/g, '').trim();
+    if (!clean) return Promise.resolve();
+    const langCode = lang === 'zh' ? 'zh-TW' : 'en-US';
+    const urls = buildAudioUrls(clean, lang);
+    return new Promise((resolve) => {
+      playAudioUrlList(urls, 0, clean, mySeq, langCode, resolve);
+    });
+  }
+
+  function stopReadAloud(incrementSeq = true) {
+    isReadingAloud = false;
+    readAloudRunId++;
+    currentReadingWordId = null;
+    if (readAloudSleepTimer) {
+      clearTimeout(readAloudSleepTimer);
+      readAloudSleepTimer = null;
+    }
+    if (incrementSeq) {
+      speakSeq++;
+      if (sharedAudio) {
+        try { sharedAudio.pause(); } catch {}
+      }
+      if ('speechSynthesis' in window) {
+        try { window.speechSynthesis.cancel(); } catch {}
+      }
+      clearSpeakingIndicator();
+    }
+    updateReadAloudUI();
+  }
+
+  async function startReadAloud() {
+    const pool = SRS.sortByUrgency(state.words, Date.now()).slice(0, 50);
+    if (!pool.length) {
+      showToast('目前沒有可朗讀的單字');
+      return;
     }
 
-    // Build synchronous direct audio URLs so mobile user-gesture is preserved without awaiting fetch
-    const urls = [];
-    if (cachedDictUrl) urls.push(cachedDictUrl);
-    urls.push(`https://dict.youdao.com/dictvoice?audio=${encodeURIComponent(clean)}&type=2`);
-    urls.push(`https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(clean)}&tl=en-US&client=tw-ob`);
+    stopReadAloud(true);
+    isReadingAloud = true;
+    const runId = ++readAloudRunId;
+    const mySeq = ++speakSeq;
 
-    playAudioUrlList(urls, 0, clean, mySeq);
+    // Prefetch studio recordings for initial words
+    pool.slice(0, 12).forEach((w) => prefetchDictionaryAudioUrl(w.word));
+
+    while (isReadingAloud && runId === readAloudRunId && mySeq === speakSeq) {
+      for (let i = 0; i < pool.length; i++) {
+        if (!isReadingAloud || runId !== readAloudRunId || mySeq !== speakSeq) break;
+        const w = pool[i];
+        if (i + 5 < pool.length) prefetchDictionaryAudioUrl(pool[i + 5].word);
+
+        currentReadingWordId = w.id;
+        updateReadAloudUI(i, pool.length, w.word);
+
+        // 英文 -> 中文 -> 英文 -> 中文
+        await playSegmentAsync(w.word, 'en', mySeq);
+        if (!isReadingAloud || runId !== readAloudRunId) break;
+        if (!(await waitMs(220, runId))) break;
+
+        await playSegmentAsync(w.meaning, 'zh', mySeq);
+        if (!isReadingAloud || runId !== readAloudRunId) break;
+        if (!(await waitMs(380, runId))) break;
+
+        await playSegmentAsync(w.word, 'en', mySeq);
+        if (!isReadingAloud || runId !== readAloudRunId) break;
+        if (!(await waitMs(220, runId))) break;
+
+        await playSegmentAsync(w.meaning, 'zh', mySeq);
+        if (!isReadingAloud || runId !== readAloudRunId) break;
+        if (!(await waitMs(580, runId))) break;
+      }
+    }
+  }
+
+  function toggleReadAloud() {
+    if (isReadingAloud) {
+      stopReadAloud(true);
+      showToast('已停止朗讀');
+    } else {
+      startReadAloud();
+    }
   }
 
   // ---------- MCQ Quiz ----------
@@ -1100,6 +1261,10 @@
         ? `<div class="urgency-example-line"><div>${escapeHtml(ex.en)}</div><div class="urgency-example-zh">${escapeHtml(ex.zh)}</div></div>`
         : '';
       const tr = document.createElement('tr');
+      tr.dataset.wordId = w.id;
+      if (isReadingAloud && currentReadingWordId === w.id) {
+        tr.classList.add('reading-row');
+      }
       tr.innerHTML = `
         <td><div class="word-cell-flex"><strong>${escapeHtml(w.word)}</strong>${renderSpeakBtn(w.word)}</div>${exHtml}</td>
         <td>${w.pos ? `<span class="pos-tag">${escapeHtml(w.pos)}</span>` : '—'}</td>
@@ -1420,6 +1585,7 @@
         return;
       }
       if (!confirm(`確定要刪除全部 ${state.words.length} 個單字與學習紀錄嗎？此動作無法復原，建議先匯出備份。`)) return;
+      if (isReadingAloud) stopReadAloud(true);
       state.words = [];
       saveWords(false);
       if (window.FirebaseSync && window.FirebaseSync.getCurrentUser()) {
@@ -1433,6 +1599,10 @@
 
     document.getElementById('btn-clear-all-words').addEventListener('click', clearAllWords);
     document.getElementById('btn-urgency-clear-all-words').addEventListener('click', clearAllWords);
+    const readAloudBtn = document.getElementById('btn-urgency-read-aloud');
+    if (readAloudBtn) {
+      readAloudBtn.addEventListener('click', toggleReadAloud);
+    }
 
     const autoDeleteSelect = document.getElementById('urgency-auto-delete-level');
     if (autoDeleteSelect) {
