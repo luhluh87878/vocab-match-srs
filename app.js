@@ -776,6 +776,75 @@
       .catch(() => {});
   }
 
+  let audioCtx = null;
+  let activeBufferSource = null;
+
+  function getAudioContext() {
+    if (!audioCtx && (window.AudioContext || window.webkitAudioContext)) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new Ctx();
+    }
+    if (audioCtx && audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+    return audioCtx;
+  }
+
+  function unlockSpeechAndAudio() {
+    getAudioContext();
+    if ('speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined') {
+      try {
+        const u = new SpeechSynthesisUtterance('');
+        u.volume = 0;
+        window.speechSynthesis.speak(u);
+      } catch {}
+    }
+  }
+
+  async function playBoostedCorsAudio(url, mySeq, onDone) {
+    try {
+      const ctx = getAudioContext();
+      if (!ctx) return false;
+      const res = await fetch(url, { mode: 'cors' });
+      if (!res.ok || mySeq !== speakSeq) return false;
+      const arr = await res.arrayBuffer();
+      if (mySeq !== speakSeq) return false;
+      const buffer = await ctx.decodeAudioData(arr);
+      if (mySeq !== speakSeq) return false;
+
+      if (activeBufferSource) {
+        try { activeBufferSource.stop(); } catch {}
+        activeBufferSource = null;
+      }
+
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+
+      const gainNode = ctx.createGain();
+      gainNode.gain.value = 2.5; // Boost quiet studio dictionary MP3s cleanly
+
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.value = -12;
+      compressor.knee.value = 12;
+      compressor.ratio.value = 6;
+
+      source.connect(gainNode);
+      gainNode.connect(compressor);
+      compressor.connect(ctx.destination);
+
+      activeBufferSource = source;
+      source.onended = () => {
+        if (activeBufferSource === source) activeBufferSource = null;
+        if (mySeq === speakSeq) clearSpeakingIndicator();
+        if (onDone) onDone();
+      };
+      source.start(0);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   function speakWithNaturalTTS(clean, mySeq, langCode = 'en-US', onDone = null) {
     const finish = (failed = false) => {
       if (mySeq === speakSeq) clearSpeakingIndicator();
@@ -789,7 +858,8 @@
       return;
     }
     try {
-      if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+      const needCancel = window.speechSynthesis.speaking || window.speechSynthesis.pending;
+      if (needCancel) {
         window.speechSynthesis.cancel();
       }
       if (window.speechSynthesis.paused) {
@@ -797,6 +867,7 @@
       }
       const utter = new SpeechSynthesisUtterance(clean);
       utter.lang = langCode;
+      utter.volume = 1;
       utter.rate = langCode.startsWith('zh') ? 0.96 : 0.92;
       utter.pitch = 1;
       const voice = langCode.startsWith('zh') ? pickChineseVoice() : pickEnglishVoice();
@@ -824,7 +895,14 @@
         finish(!isCancel);
       };
 
-      window.speechSynthesis.speak(utter);
+      if (needCancel) {
+        setTimeout(() => {
+          if (mySeq === speakSeq) window.speechSynthesis.speak(utter);
+          else finish(false);
+        }, 45);
+      } else {
+        window.speechSynthesis.speak(utter);
+      }
     } catch {
       finish(true);
     }
@@ -840,6 +918,17 @@
       return;
     }
     const url = urls[idx];
+
+    // Boost volume for CORS-enabled dictionaryapi.dev MP3s
+    if (url.includes('dictionaryapi.dev') || url.includes('api.dictionaryapi.dev') || url.includes('media.merriam-webster')) {
+      playBoostedCorsAudio(url, mySeq, onDone).then((ok) => {
+        if (!ok && mySeq === speakSeq) {
+          playAudioUrlList(urls, idx + 1, clean, mySeq, langCode, onDone);
+        }
+      });
+      return;
+    }
+
     let handled = false;
     const nextTry = () => {
       if (handled) return;
@@ -850,6 +939,7 @@
         onDone();
       }
     };
+    sharedAudio.volume = 1;
     sharedAudio.onended = () => {
       if (handled) return;
       handled = true;
@@ -867,6 +957,7 @@
   function buildAudioUrls(clean, lang) {
     if (lang === 'zh') {
       return [
+        `https://dict.youdao.com/dictvoice?audio=${encodeURIComponent(clean)}&le=zh`,
         `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(clean)}&tl=zh-TW&client=tw-ob`
       ];
     }
@@ -883,6 +974,7 @@
 
   function speakWord(rawWord, btnEl) {
     if (isReadingAloud) stopReadAloud(false);
+    unlockSpeechAndAudio();
     const clean = String(rawWord || '').replace(/\([^)]*\)/g, '').trim();
     if (!clean) return;
 
@@ -893,6 +985,10 @@
       speakingBtn = btnEl;
     }
 
+    if (activeBufferSource) {
+      try { activeBufferSource.stop(); } catch {}
+      activeBufferSource = null;
+    }
     if (sharedAudio) {
       try { sharedAudio.pause(); } catch {}
     }
@@ -936,7 +1032,7 @@
 
   function playSegmentAsync(rawText, lang, mySeq) {
     const clean = lang === 'zh'
-      ? String(rawText || '').replace(/\//g, '，').trim()
+      ? String(rawText || '').replace(/[、；;/]+/g, '，').trim()
       : String(rawText || '').replace(/\([^)]*\)/g, '').trim();
     if (!clean) return Promise.resolve();
     const langCode = lang === 'zh' ? 'zh-TW' : 'en-US';
@@ -956,6 +1052,10 @@
     }
     if (incrementSeq) {
       speakSeq++;
+      if (activeBufferSource) {
+        try { activeBufferSource.stop(); } catch {}
+        activeBufferSource = null;
+      }
       if (sharedAudio) {
         try { sharedAudio.pause(); } catch {}
       }
@@ -975,6 +1075,7 @@
     }
 
     stopReadAloud(true);
+    unlockSpeechAndAudio();
     isReadingAloud = true;
     const runId = ++readAloudRunId;
     const mySeq = ++speakSeq;
