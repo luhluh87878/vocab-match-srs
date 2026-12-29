@@ -794,8 +794,10 @@
     getAudioContext();
     if ('speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined') {
       try {
-        const u = new SpeechSynthesisUtterance('');
-        u.volume = 0;
+        const u = new SpeechSynthesisUtterance(' ');
+        u.lang = 'zh-TW';
+        u.volume = 0.01;
+        u.rate = 10;
         window.speechSynthesis.speak(u);
       } catch {}
     }
@@ -821,12 +823,12 @@
       source.buffer = buffer;
 
       const gainNode = ctx.createGain();
-      gainNode.gain.value = 2.5; // Boost quiet studio dictionary MP3s cleanly
+      gainNode.gain.value = 4.2; // Loud, clear boost for studio dictionary MP3s
 
       const compressor = ctx.createDynamicsCompressor();
-      compressor.threshold.value = -12;
-      compressor.knee.value = 12;
-      compressor.ratio.value = 6;
+      compressor.threshold.value = -3;
+      compressor.knee.value = 6;
+      compressor.ratio.value = 4;
 
       source.connect(gainNode);
       gainNode.connect(compressor);
@@ -879,7 +881,7 @@
           settled = true;
           finish(false);
         }
-      }, 4500);
+      }, 5000);
 
       utter.onend = () => {
         if (settled) return;
@@ -899,7 +901,7 @@
         setTimeout(() => {
           if (mySeq === speakSeq) window.speechSynthesis.speak(utter);
           else finish(false);
-        }, 45);
+        }, 50);
       } else {
         window.speechSynthesis.speak(utter);
       }
@@ -957,7 +959,6 @@
   function buildAudioUrls(clean, lang) {
     if (lang === 'zh') {
       return [
-        `https://dict.youdao.com/dictvoice?audio=${encodeURIComponent(clean)}&le=zh`,
         `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(clean)}&tl=zh-TW&client=tw-ob`
       ];
     }
@@ -1036,6 +1037,17 @@
       : String(rawText || '').replace(/\([^)]*\)/g, '').trim();
     if (!clean) return Promise.resolve();
     const langCode = lang === 'zh' ? 'zh-TW' : 'en-US';
+
+    // For Mandarin Chinese, use native speechSynthesis (zh-TW) first if available, else audio URL fallback
+    if (lang === 'zh' && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined') {
+      const zhVoice = pickChineseVoice();
+      if (zhVoice || cachedVoices.length === 0) {
+        return new Promise((resolve) => {
+          speakWithNaturalTTS(clean, mySeq, 'zh-TW', resolve);
+        });
+      }
+    }
+
     const urls = buildAudioUrls(clean, lang);
     return new Promise((resolve) => {
       playAudioUrlList(urls, 0, clean, mySeq, langCode, resolve);
@@ -1074,7 +1086,7 @@
       return;
     }
 
-    stopReadAloud(true);
+    if (isReadingAloud) stopReadAloud(true);
     unlockSpeechAndAudio();
     isReadingAloud = true;
     const runId = ++readAloudRunId;
