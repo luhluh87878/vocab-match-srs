@@ -136,7 +136,18 @@
     return `${days} 天後`;
   }
 
-  // Select words for the next quiz round using the forgetting curve
+  function shuffleArray(arr) {
+    const copy = arr.slice();
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+  }
+
+  // Select words for the next quiz round:
+  // 1. Randomly pick unquizzed new words first
+  // 2. Then proceed with due & remaining words ordered by the forgetting curve
   function selectQuizWords(words, count, mode = 'srs', now = Date.now()) {
     if (!words.length) return { selected: [], dueCount: 0, newCount: 0, fillerCount: 0 };
 
@@ -144,7 +155,7 @@
       .filter((w) => isDue(w, now))
       .sort((a, b) => getUrgencyScore(b, now) - getUrgencyScore(a, now));
 
-    const newList = words.filter((w) => w.isNew);
+    const newList = shuffleArray(words.filter((w) => w.isNew));
     const weakList = words
       .filter((w) => isWeak(w))
       .sort((a, b) => getUrgencyScore(b, now) - getUrgencyScore(a, now));
@@ -161,19 +172,18 @@
       selected = weakList.slice(0, count);
       dueCount = selected.length;
     } else if (mode === 'random') {
-      const shuffled = words.slice().sort(() => Math.random() - 0.5);
-      selected = shuffled.slice(0, count);
+      selected = shuffleArray(words).slice(0, count);
       fillerCount = selected.length;
     } else {
-      for (const w of dueList) {
-        if (selected.length >= count) break;
-        selected.push(w);
-        dueCount++;
-      }
       for (const w of newList) {
         if (selected.length >= count) break;
         selected.push(w);
         newCount++;
+      }
+      for (const w of dueList) {
+        if (selected.length >= count) break;
+        selected.push(w);
+        dueCount++;
       }
       if (selected.length < count) {
         const usedIds = new Set(selected.map((w) => w.id));
